@@ -6,6 +6,8 @@ import { SECTION as INV } from './inventory.js';
 import { SECTION as SUP, supplierMe } from './suppliers.js';
 import { SECTION as TH, thekedarMe } from './thekedar.js';
 import { SECTION as TRASH } from './trash.js';
+import { startI18n } from './i18n.js';
+startI18n();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 const SECTIONS = [HOME, INV, SUP, TH, TRASH];

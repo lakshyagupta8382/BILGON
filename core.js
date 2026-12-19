@@ -32,6 +32,8 @@ export const alive = x => !x.deleted;
 export const docs = snap => snap.docs.map(d => ({id: d.id, ...d.data()}));
 export const toEmail = v => {
   v = String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  const host = CONFIG.emailDomain.split('.')[0];
+  if (v.endsWith('@' + host)) return v + CONFIG.emailDomain.slice(host.length);   // "juhi@factory" → juhi@factory.com
   if (v.includes('@')) return v;
   return (/^[\d+\-]+$/.test(v) ? v.replace(/\D/g, '').slice(-10) : v) + '@' + CONFIG.emailDomain;
 };

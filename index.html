@@ -34,9 +34,9 @@
   button.warnb{color:var(--warn);border-color:#fde68a}
   button:disabled{opacity:.5}
   .wide{width:100%;padding:12px;margin:4px 0 10px}
-  input,select{font:inherit;padding:9px 10px;border:1px solid #cfd4dc;border-radius:8px;background:#fff;width:100%;color:inherit}
+  input,select,textarea{font:inherit;padding:9px 10px;border:1px solid #cfd4dc;border-radius:8px;background:#fff;width:100%;color:inherit}
   label{display:block;margin-bottom:10px;font-weight:600;font-size:13px}
-  label input,label select{margin-top:4px;font-weight:400}
+  label input,label select,label textarea{margin-top:4px;font-weight:400}
   .muted{color:var(--muted)} .small{font-size:12px} .bad{color:var(--bad)} .ok{color:var(--ok)}
   .empty{color:var(--muted);padding:18px;text-align:center}
   .box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px;overflow-x:auto}
@@ -136,10 +136,11 @@
   <label>Password<input id="lpw" type="password" autocomplete="current-password"></label>
   <button id="loginBtn" class="primary wide">Login</button>
   <div id="loginErr" class="bad small"></div>
+  <button class="langBtn" style="margin-top:14px;background:none;border:0;color:#1f4fd6;text-decoration:underline"></button>
 </div></div>
 
 <div id="app" style="display:none">
-  <header><span class="brand">BIL<i>GON</i></span><span id="who"></span><button class="sm" id="logoutBtn">Logout</button></header>
+  <header><span class="brand">BIL<i>GON</i></span><span id="who"></span><button class="sm langBtn"></button><button class="sm" id="logoutBtn">Logout</button></header>
   <nav id="secs"></nav>
   <nav id="tabs"></nav>
   <main id="view"></main>

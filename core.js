@@ -1,0 +1,90 @@
+// BILGON — shared setup, helpers, modal, state
+import { CONFIG } from './config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getAuth } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import * as F from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+export { CONFIG, F };
+export const fb = initializeApp(CONFIG.firebase);
+export const auth = getAuth(fb);
+// Memory cache only: no copy of factory data is kept on phones, so a permanent delete leaves nothing behind.
+export const db = F.getFirestore(fb);
+
+/* ---------- helpers ---------- */
+export const $ = s => document.querySelector(s);
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const num = x => { const v = parseFloat(x); return isNaN(v) ? 0 : v; };
+export const r2 = x => Math.round(x * 100) / 100;
+export const r3 = x => Math.round(x * 1000) / 1000;
+export const fmt = x => Number(x || 0).toLocaleString('en-IN', {maximumFractionDigits: 3});
+export const rs = x => '₹' + Number(r2(x || 0)).toLocaleString('en-IN', {maximumFractionDigits: 2});
+export const pad = n => String(n).padStart(2, '0');
+export const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+export const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d || 1); };
+export const today = () => ymd(new Date());
+export const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+export const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+export const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, {numeric: true});
+export const monthLabel = ym => parse(ym).toLocaleString('en-IN', {month: 'long', year: 'numeric'});
+export const daysInMonth = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+export const monthDates = ym => Array.from({length: daysInMonth(ym)}, (_, i) => ym + '-' + pad(i + 1));
+export const alive = x => !x.deleted;
+export const docs = snap => snap.docs.map(d => ({id: d.id, ...d.data()}));
+export const toEmail = v => {
+  v = String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (v.includes('@')) return v;
+  return (/^[\d+\-]+$/.test(v) ? v.replace(/\D/g, '').slice(-10) : v) + '@' + CONFIG.emailDomain;
+};
+
+const AUTH_ERR = {'auth/invalid-credential':'ID ya password galat hai.','auth/wrong-password':'Password galat hai.','auth/user-not-found':'Ye ID registered nahi hai.',
+  'auth/too-many-requests':'Bahut baar galat try hua. Thodi der baad try karo.','auth/network-request-failed':'Internet nahi hai.'};
+export const errMsg = e => AUTH_ERR[e?.code] || (e?.code === 'permission-denied' ? 'Iski permission nahi hai.' : e?.code === 'unavailable' ? 'Internet nahi hai.' : String(e?.message || e));
+export function toast(m, bad){ const t = $('#toast'); t.textContent = m; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(t._t); t._t = setTimeout(() => t.className = '', 2800); }
+export const loading = () => { $('#view').innerHTML = '<div class="empty">Loading…</div>'; };
+export const fail = e => { $('#view').innerHTML = `<div class="empty bad">${esc(errMsg(e))}</div>`; };
+export const bg = p => p.catch(e => toast('Save nahi hua: ' + errMsg(e), true));
+
+/* ---------- shared state ---------- */
+export const S = {role: '', section: '', tab: '', unsubs: [], open: {}};
+window.S = S;
+export function stopWatch(){ S.unsubs.forEach(u => { try { u(); } catch (e) {} }); S.unsubs = []; }
+export const isOwner = () => S.role === 'owner';
+export const isHead = () => S.role === 'head';
+export const staff = () => S.role === 'owner' || S.role === 'head';
+export const myEmail = () => String(auth.currentUser?.email || '').toLowerCase();
+export const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+export const addDays = (d, n) => { const x = parse(d); x.setDate(x.getDate() + n); return ymd(x); };
+/* Opens a print-ready page (challan / PO) in a new window */
+export function printDoc(title, html){
+  const w = window.open('', '_blank');
+  if (!w) { toast('Popup band hai — browser mein popup allow karo', true); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>body{font:14px/1.45 Arial,sans-serif;color:#111;margin:24px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:4px 0 12px;color:#444}table{width:100%;border-collapse:collapse;margin:12px 0}
+  th,td{border:1px solid #999;padding:6px 8px;text-align:left}th{background:#f2f2f2}.r{text-align:right}.top{display:flex;justify-content:space-between;gap:20px;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:12px}
+  .sig{display:flex;justify-content:space-between;margin-top:60px}.sig div{border-top:1px solid #111;padding-top:4px;width:40%;text-align:center}.small{font-size:12px;color:#555}
+  @media print{button{display:none}}</style></head><body>${html}<p><button onclick="window.print()">🖨 Print / Save PDF</button></p></body></html>`);
+  w.document.close();
+}
+
+/* ---------- modal ---------- */
+export function openModal({title, body, ok = 'Save', danger = false, onSubmit}){
+  $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = body; $('#dlgErr').textContent = '';
+  const b = $('#dlgOk'); b.textContent = ok; b.className = danger ? 'danger' : 'primary';
+  $('#dlgForm').onsubmit = async e => {
+    e.preventDefault(); b.disabled = true;
+    try { const r = await onSubmit($('#dlgForm')); if (typeof r === 'string') { $('#dlgErr').textContent = r; return; } $('#dlg').close(); }
+    catch (err) { $('#dlgErr').textContent = errMsg(err); }
+    finally { b.disabled = false; }
+  };
+  $('#dlg').showModal();
+}
+export const val = (f, k) => f.elements[k].value;
+export function confirmType(title, body, ok, doIt){
+  openModal({title, ok, danger: true, body: body + '<label>Confirm ke liye <b>DELETE</b> type karo<input name="c" autocomplete="off"></label>',
+    onSubmit: async f => { if (val(f, 'c').trim() !== 'DELETE') return 'DELETE (capital letters) type karo.'; await doIt(); }});
+}
+/* Soft delete → goes to "Recently deleted" */
+export async function trash(col, id, label){
+  await F.updateDoc(F.doc(db, col, id), {deleted: true, deletedAt: F.serverTimestamp()});
+  toast('🗑 ' + (label || 'Item') + ' Recently deleted mein gaya');
+}

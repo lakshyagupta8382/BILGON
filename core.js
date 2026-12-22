@@ -25,6 +25,13 @@ export const today = () => ymd(new Date());
 export const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 export const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 export const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, {numeric: true});
+// Product / model order: owner ka set kiya order (↑↓) pehle; baaki mein naam ka sabse bada number pehle (1-300 Amp → 1-50 → 1-10)
+const bigNum = s => Math.max(0, ...(String(s).replace(/,/g, '').match(/\d+(\.\d+)?/g) || []).map(Number));
+export const byModel = (a, b) => {
+  const oa = a.order ?? null, ob = b.order ?? null;
+  if (oa !== null || ob !== null) { if (oa === null) return 1; if (ob === null) return -1; if (oa !== ob) return oa - ob; }
+  return bigNum(b.name) - bigNum(a.name) || byName(a, b);
+};
 export const monthLabel = ym => parse(ym).toLocaleString('en-IN', {month: 'long', year: 'numeric'});
 export const daysInMonth = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 export const monthDates = ym => Array.from({length: daysInMonth(ym)}, (_, i) => ym + '-' + pad(i + 1));
@@ -52,7 +59,8 @@ window.S = S;
 export function stopWatch(){ S.unsubs.forEach(u => { try { u(); } catch (e) {} }); S.unsubs = []; }
 export const isOwner = () => S.role === 'owner';
 export const isHead = () => S.role === 'head';
-export const staff = () => S.role === 'owner' || S.role === 'head';
+export const staff = () => S.role === 'owner' || S.role === 'head' || S.role === 'store';
+export const isMgr = () => S.role === 'owner' || S.role === 'store';   // store head: owner jaisa kaam, par delete / payment / settings nahi
 export const myEmail = () => String(auth.currentUser?.email || '').toLowerCase();
 export const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
 export const addDays = (d, n) => { const x = parse(d); x.setDate(x.getDate() + n); return ymd(x); };

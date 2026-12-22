@@ -1,5 +1,5 @@
 // BILGON — Home: aaj kya dekhna zaroori hai (alerts) + company settings
-import { F, db, $, esc, num, r2, fmt, rs, today, addDays, daysBetween, alive, docs, loading, fail, S, isOwner, openModal, val, toast } from './core.js';
+import { F, db, $, esc, num, r2, fmt, rs, today, addDays, daysBetween, alive, docs, loading, fail, S, isOwner, isMgr, openModal, val, toast, toEmail, CONFIG } from './core.js';
 
 const H = {}; window.H = H;
 const get = async col => docs(await F.getDocs(F.collection(db, col))).filter(alive);
@@ -7,7 +7,7 @@ const get = async col => docs(await F.getDocs(F.collection(db, col))).filter(ali
 async function load(){
   loading();
   try {
-    const own = isOwner();
+    const own = isMgr();
     const [items, models, jobs, theks] = await Promise.all([get('inv_items'), get('models'), get('th_jobs'), get('thekedars')]);
     const [orders, entries, pos, sups, spPays] = own ? await Promise.all([get('inv_orders'), get('sp_entries'), get('sp_pos'), get('suppliers'), get('sp_payments')]) : [[], [], [], [], []];
     render({items, models, jobs, theks, orders, entries, pos, sups, spPays});
@@ -15,7 +15,7 @@ async function load(){
 }
 function render(d){
   if (S.tab !== 'home:today') return;
-  const own = isOwner(), T = today(), A = [];
+  const own = isMgr(), boss = isOwner(), T = today(), A = [];
   const tname = id => (d.theks.find(t => t.id === id) || {}).name || '';
   const sname = id => (d.sups.find(s => s.id === id) || {}).name || '';
   const add = (lvl, ic, title, sub, go) => A.push({lvl, ic, title, sub, go});
@@ -55,9 +55,9 @@ function render(d){
   const order = {r: 0, y: 1, g: 2};
   A.sort((a, b) => order[a.lvl] - order[b.lvl]);
   $('#view').innerHTML = `
-  <div class="bar"><h2>🏠 Aaj ka haal</h2>${own ? '<button class="sm" onclick="H.settings()">⚙ Company details</button>' : ''}</div>
+  <div class="bar"><h2>🏠 Aaj ka haal</h2>${boss ? '<button class="sm" onclick="H.settings()">⚙ Company details</button>' : ''}</div>
   <div class="kpis">
-    ${own ? `<div><b>${rs(stockVal)}</b><span>Raw material ki value</span></div>` : ''}
+    ${boss ? `<div><b>${rs(stockVal)}</b><span>Raw material ki value</span></div>` : ''}
     <div><b>${fmt(d.models.reduce((s, m) => s + num(m.stock), 0))}</b><span>Ready stabilizers</span></div>
     <div><b>${fmt(openJobs)}</b><span>Thekedar ke chal rahe kaam</span></div>
     ${own ? `<div><b class="${supBaaki > 0 ? 'bad' : ''}">${rs(r2(supBaaki))}</b><span>Suppliers ko dena</span></div>` : ''}
@@ -70,8 +70,15 @@ H.settings = async () => {
   let c = {}; try { const d = await F.getDoc(F.doc(db, 'meta', 'company')); if (d.exists()) c = d.data(); } catch (e) {}
   openModal({title: '⚙ Company details (PO / Challan pe chhapti hai)',
     body: `<label>Company ka naam<input name="nm" value="${esc(c.name)}"></label><label>Address<input name="ad" value="${esc(c.address)}"></label>
-      <div class="two"><label>GSTIN<input name="gst" value="${esc(c.gstin)}"></label><label>Phone<input name="ph" value="${esc(c.phone)}"></label></div>`,
-    onSubmit: async f => { await F.setDoc(F.doc(db, 'meta', 'company'), {name: val(f, 'nm').trim(), address: val(f, 'ad').trim(), gstin: val(f, 'gst').trim().toUpperCase(), phone: val(f, 'ph').trim()}); toast('✓ Saved'); }});
+      <div class="two"><label>GSTIN<input name="gst" value="${esc(c.gstin)}"></label><label>Phone<input name="ph" value="${esc(c.phone)}"></label></div>
+      <label>Store head ka Login ID<input name="store" value="${esc(String(c.storeLogin || '').replace('@' + CONFIG.emailDomain, ''))}" placeholder="e.g. store (sirf naam)"></label>
+      <p class="small muted" style="margin-top:-6px">Store head: material jodna/badalna, IN/OUT, supplier ka maal receive, PO, production, dispatch. Delete, payment aur stock ki kul value nahi. Pehle Firebase → Authentication mein <b>id@${CONFIG.emailDomain}</b> + password banao.</p>`,
+    onSubmit: async f => {
+      const sid = val(f, 'store').trim(), se = sid ? toEmail(sid) : '';
+      if (c.storeLogin && c.storeLogin !== se) await F.deleteDoc(F.doc(db, 'store_logins', c.storeLogin));
+      if (se) await F.setDoc(F.doc(db, 'store_logins', se), {role: 'store'});
+      await F.setDoc(F.doc(db, 'meta', 'company'), {name: val(f, 'nm').trim(), address: val(f, 'ad').trim(), gstin: val(f, 'gst').trim().toUpperCase(), phone: val(f, 'ph').trim(), storeLogin: se}); toast('✓ Saved');
+    }});
 };
 
-export const SECTION = {key: 'home', label: 'Home', icon: '🏠', tabs: [{k: 'today', label: 'Aaj', roles: ['owner', 'head'], open: load}]};
+export const SECTION = {key: 'home', label: 'Home', icon: '🏠', tabs: [{k: 'today', label: 'Aaj', roles: ['owner', 'head', 'store'], open: load}]};

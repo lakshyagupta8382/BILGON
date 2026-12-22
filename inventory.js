@@ -1,5 +1,5 @@
 // BILGON — Inventory: raw material stock, models (BOM + ready stock + kitne bana sakte), orders estimate, history
-import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, alive, docs, toast, loading, fail, S, isOwner, openModal, val, trash } from './core.js';
+import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash } from './core.js';
 
 const I = {}; window.I = I;
 const st = {items: [], models: [], orders: [], txns: [], q: '', iq: ''};
@@ -11,7 +11,7 @@ const isLow = i => i.stock <= 0 || (num(i.min) > 0 && i.stock <= num(i.min));
 function watch(after){
   let a = false, b = false;
   S.unsubs.push(F.onSnapshot(F.collection(db, 'inv_items'), s => { st.items = docs(s).filter(alive).map(i => ({...i, stock: r3(num(i.stock))})).sort(byName); a = true; if (a && b) after(); }, fail));
-  S.unsubs.push(F.onSnapshot(F.collection(db, 'models'), s => { st.models = docs(s).filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byName); b = true; if (a && b) after(); }, fail));
+  S.unsubs.push(F.onSnapshot(F.collection(db, 'models'), s => { st.models = docs(s).filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byModel); b = true; if (a && b) after(); }, fail));
 }
 function canMake(m){
   if (!m.bom || !m.bom.length) return {n: null, bottleneck: null};
@@ -19,31 +19,128 @@ function canMake(m){
   for (const b of m.bom) { const it = item(b.itemId); const s = it ? it.stock : 0; const k = b.qty > 0 ? Math.floor((s + 1e-9) / b.qty) : Infinity; if (k < n) { n = k; bottleneck = it; } }
   return {n: n === Infinity ? 0 : n, bottleneck};
 }
-const addTxn = (b, t) => b.set(F.doc(F.collection(db, 'inv_txns')), {...t, by: isOwner() ? 'owner' : 'head', at: F.serverTimestamp(), deleted: false});
+const addTxn = (b, t) => b.set(F.doc(F.collection(db, 'inv_txns')), {...t, by: S.role, at: F.serverTimestamp(), deleted: false});
 
 /* ================= RAW MATERIAL STOCK (owner + head) ================= */
 const value = i => r2(num(i.stock) * num(i.rate));
 I.isearch = v => { st.iq = v; renderStock(); };
 function renderStock(){
   if (S.tab !== 'inv:stock') return;
-  const own = isOwner(), q = st.iq.toLowerCase();
+  const own = isMgr(), boss = isOwner(), q = st.iq.toLowerCase();
   const list = st.items.filter(i => !q || `${i.name} ${i.cat || ''}`.toLowerCase().includes(q));
   const low = st.items.filter(isLow), total = st.items.reduce((s, i) => s + value(i), 0);
   const cats = {}; list.forEach(i => (cats[i.cat || 'Baaki'] = cats[i.cat || 'Baaki'] || []).push(i));
   const had = document.activeElement?.id === 'iq';
   $('#view').innerHTML = `
-  <div class="bar"><h2>Raw Material Stock</h2>${own ? '<button class="primary" onclick="I.itemModal()">+ Naya material</button>' : ''}</div>
+  <div class="bar"><h2>Raw Material Stock</h2><span>${boss ? '<button onclick="I.importModal()">⬆ Excel se import</button> ' : ''}${own ? '<button class="primary" onclick="I.itemModal()">+ Naya material</button>' : ''}</span></div>
   <div class="kpis"><div><b>${st.items.length}</b><span>Materials</span></div><div><b class="${low.length ? 'bad' : ''}">${low.length}</b><span>Reorder level pe / khatam</span></div>
-    ${own ? `<div><b>${rs(total)}</b><span>Stock ki value (last rate se)</span></div>` : ''}<div><b>${fmt(st.models.reduce((s, m) => s + m.stock, 0))}</b><span>Ready stabilizers</span></div></div>
+    ${boss ? `<div><b>${rs(total)}</b><span>Stock ki value (last rate se)</span></div>` : ''}<div><b>${fmt(st.models.reduce((s, m) => s + m.stock, 0))}</b><span>Ready stabilizers</span></div></div>
   ${low.length && own ? `<div class="alert r" onclick="BILGON.open('inv:reorder')"><span class="ic">🛒</span><div><b>${low.length} material reorder level pe hain</b><span class="small muted">Kharidne ki list dekho →</span></div></div>` : ''}
   <input id="iq" placeholder="🔍 Material dhoondo…" value="${esc(st.iq)}" oninput="I.isearch(this.value)" style="margin-bottom:10px">
   ${Object.keys(cats).length ? Object.keys(cats).sort().map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${esc(i.name)}</b><b>${fmt(i.stock)} ${esc(i.unit)}</b></div>
-    <div class="l2"><span>${i.stock <= 0 ? '<span class="pill p-bad">Khatam</span>' : isLow(i) ? '<span class="pill p-warn">Reorder</span>' : '<span class="pill p-ok">OK</span>'}${num(i.min) ? ' Reorder at ' + fmt(i.min) : ''}</span><span>${own && num(i.rate) ? rs(i.rate) + '/' + esc(i.unit) + ' · ' + rs(value(i)) : ''}</span></div>
+    <div class="l2"><span>${i.stock <= 0 ? '<span class="pill p-bad">Khatam</span>' : isLow(i) ? '<span class="pill p-warn">Reorder</span>' : '<span class="pill p-ok">OK</span>'}${num(i.min) ? ' Reorder at ' + fmt(i.min) : ''}</span><span>${own && num(i.rate) ? rs(i.rate) + '/' + esc(i.unit) + (boss ? ' · ' + rs(value(i)) : '') : ''}</span></div>
     <div class="acts"><button class="sm okb" onclick="I.move('${i.id}','IN')">+ IN</button><button class="sm warnb" onclick="I.move('${i.id}','OUT')">− OUT</button>
-    ${own ? `<button class="sm" onclick="I.adjust('${i.id}')">Physical count</button><button class="sm" onclick="I.itemModal('${i.id}')">Edit</button><button class="sm del" onclick="I.delItem('${i.id}')">Delete</button>` : ''}</div></div>`).join('')}</div></div>`).join('')
+    ${own ? `<button class="sm" onclick="I.adjust('${i.id}')">Physical count</button><button class="sm" onclick="I.itemModal('${i.id}')">Edit</button>${boss ? `<button class="sm del" onclick="I.delItem('${i.id}')">Delete</button>` : ''}` : ''}</div></div>`).join('')}</div></div>`).join('')
     : `<div class="box"><div class="empty">${st.items.length ? 'Kuch nahi mila.' : 'Abhi koi material nahi.' + (own ? ' "+ Naya material" se current stock daalo.' : '')}</div></div>`}`;
   if (had) { const el = $('#iq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
+/* ================= EXCEL / CSV SE IMPORT (owner) =================
+   Koi bhi Excel chalega: app khud column pehchanta hai (naam, unit, category, stock, rate, reorder),
+   galat pehchana toh dropdown se badal lo. Pehle preview, phir import. Jo naam pehle se hai uska stock "ginti" ki tarah set hota hai. */
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+const loadXLSX = () => window.XLSX ? Promise.resolve(window.XLSX) : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = XLSX_URL; sc.onload = () => ok(window.XLSX); sc.onerror = () => no(new Error('Excel reader load nahi hua — internet check karo.')); document.head.appendChild(sc); });
+const FIELDS = [
+  ['name', 'Material ka naam *', ['name', 'item', 'item name', 'material', 'material name', 'particular', 'particulars', 'description', 'product', 'saman', 'maal', 'naam', 'item description']],
+  ['unit', 'Unit', ['unit', 'uom', 'units', 'ikai', 'unit of measure']],
+  ['cat', 'Category', ['category', 'group', 'cat', 'type', 'item group', 'section']],
+  ['stock', 'Stock (abhi kitna hai)', ['stock', 'qty', 'quantity', 'balance', 'closing', 'closing stock', 'current stock', 'in hand', 'stock in hand', 'available', 'bal qty', 'closing qty']],
+  ['rate', 'Rate ₹', ['rate', 'price', 'cost', 'unit price', 'purchase rate', 'rate rs', 'mrp', 'per unit']],
+  ['min', 'Reorder level', ['min', 'minimum', 'reorder', 'reorder level', 'min stock', 'minimum stock', 'alert']],
+  ['rq', 'Kitna mangwana', ['reorder qty', 'order qty', 'reorder quantity', 'mangwana']]];
+const norm = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const numOf = v => { if (typeof v === 'number') return v; const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : 0; };
+const unitOf = v => { const m = String(v ?? '').match(/[\d.,]+\s*([a-zA-Z]{1,6})\s*$/); return m ? m[1].toLowerCase() : ''; };
+const imp = {wb: null, sheet: '', rows: [], head: 0, map: {}};
+I.importModal = () => openModal({title: '⬆ Excel / CSV se material import',
+  body: `<p class="small muted" style="margin-top:0">Store ki Excel file chuno (.xlsx, .xls ya .csv). Columns app khud pehchanega, preview dekh ke hi import hoga.</p>
+    <label>File<input type="file" id="impFile" accept=".xlsx,.xls,.csv" onchange="I.impRead(this.files[0])"></label>
+    <div id="impBox"></div>`,
+  onSubmit: async () => I.impRun()});
+I.impRead = async file => {
+  if (!file) return; const box = $('#impBox'); box.innerHTML = '<p class="muted">Padh rahe hain…</p>';
+  try {
+    const X = await loadXLSX(); imp.wb = X.read(await file.arrayBuffer(), {type: 'array'});
+    imp.sheet = imp.wb.SheetNames[0]; I.impSheet(imp.sheet);
+  } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+};
+I.impSheet = name => {
+  imp.sheet = name; const X = window.XLSX;
+  const rows = X.utils.sheet_to_json(imp.wb.Sheets[name], {header: 1, defval: '', raw: true}).filter(r => r.some(c => String(c).trim() !== ''));
+  // header = pehli row jisme 2+ shabd waale cells hon aur koi naam jaisa column ho
+  let h = rows.findIndex(r => r.filter(c => /[a-z]/i.test(String(c))).length >= 2 && r.some(c => FIELDS[0][2].includes(norm(c))));
+  if (h < 0) h = rows.findIndex(r => r.filter(c => /[a-z]/i.test(String(c))).length >= 2); if (h < 0) h = 0;
+  imp.rows = rows; imp.head = h; imp.map = {};
+  const hdr = rows[h] || [];
+  FIELDS.forEach(([k, , syn]) => { let i = hdr.findIndex(c => syn.includes(norm(c))); if (i < 0) i = hdr.findIndex(c => syn.some(x => x.length > 3 && norm(c).includes(x))); if (i >= 0 && !Object.values(imp.map).includes(i)) imp.map[k] = i; });
+  I.impShow();
+};
+I.impMap = (k, v) => { if (v === '') delete imp.map[k]; else imp.map[k] = Number(v); I.impShow(); };
+function impParse(){
+  const m = imp.map, out = new Map(), dup = [];
+  if (m.name === undefined) return {list: [], dup};
+  imp.rows.slice(imp.head + 1).forEach(r => {
+    const name = String(r[m.name] ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!name || /^(total|grand total|sub total)$/i.test(name)) return;
+    const stockCell = m.stock !== undefined ? r[m.stock] : '';
+    const d = {name, unit: (m.unit !== undefined ? String(r[m.unit]).trim().toLowerCase().slice(0, 12) : '') || unitOf(stockCell) || 'pcs',
+      cat: m.cat !== undefined ? String(r[m.cat]).trim().slice(0, 40) : '', stock: m.stock !== undefined ? r3(Math.max(0, numOf(stockCell))) : null,
+      rate: m.rate !== undefined ? r2(Math.max(0, numOf(r[m.rate]))) : null, min: m.min !== undefined ? Math.max(0, numOf(r[m.min])) : null, rq: m.rq !== undefined ? Math.max(0, numOf(r[m.rq])) : null};
+    const key = name.toLowerCase(); if (out.has(key)) dup.push(name); out.set(key, d);
+  });
+  const list = [...out.values()].map(d => ({...d, ex: st.items.find(i => i.name.toLowerCase() === d.name.toLowerCase())}));
+  return {list, dup};
+}
+I.impShow = () => {
+  const hdr = imp.rows[imp.head] || [], {list, dup} = impParse(), nw = list.filter(d => !d.ex).length, up = list.length - nw;
+  const opt = k => `<select onchange="I.impMap('${k}',this.value)" style="width:auto"><option value="">— nahi hai —</option>${hdr.map((c, i) => `<option value="${i}" ${imp.map[k] === i ? 'selected' : ''}>${esc(String(c) || 'Column ' + (i + 1))}</option>`).join('')}</select>`;
+  $('#impBox').innerHTML = `
+    ${imp.wb.SheetNames.length > 1 ? `<label>Sheet<select onchange="I.impSheet(this.value)">${imp.wb.SheetNames.map(n => `<option ${n === imp.sheet ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
+    <div class="box" style="margin:8px 0"><h3 style="margin-top:0">Kaunsa column kya hai</h3><table>${FIELDS.map(([k, l]) => `<tr><td>${l}</td><td>${opt(k)}</td></tr>`).join('')}</table></div>
+    ${imp.map.name === undefined ? '<p class="bad">Material ke naam wala column chuno.</p>' : `
+    <p><b>${list.length}</b> material mile: <b class="ok">${nw} naye</b> · <b>${up} pehle se hain</b> (unka stock Excel wale number pe set hoga${imp.map.rate !== undefined ? ', rate bhi' : ''})${dup.length ? ` · <span class="bad">${dup.length} naam do baar the, aakhri wala liya</span>` : ''}</p>
+    <div class="box" style="max-height:260px;overflow:auto;margin:0"><table><tr><th>Naam</th><th>Unit</th><th>Category</th><th class="num">Stock</th><th class="num">Rate</th><th></th></tr>
+      ${list.slice(0, 60).map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.unit)}</td><td>${esc(d.cat)}</td><td class="num">${d.stock === null ? '—' : fmt(d.stock)}</td><td class="num">${d.rate === null ? '—' : rs(d.rate)}</td><td>${d.ex ? '<span class="pill p-grey">update</span>' : '<span class="pill p-ok">naya</span>'}</td></tr>`).join('')}
+    </table>${list.length > 60 ? `<p class="small muted">…aur ${list.length - 60}</p>` : ''}</div>`}`;
+  const ok = $('#dlgOk'); if (ok) ok.textContent = list.length ? `Import (${list.length})` : 'Import';
+};
+I.impRun = async () => {
+  if (!imp.wb) return 'Pehle file chuno.';
+  const {list} = impParse(); if (!list.length) return 'Import karne ko kuch nahi mila. Naam wala column check karo.';
+  let b = F.writeBatch(db), n = 0;
+  const flush = async () => { if (n) { await b.commit(); b = F.writeBatch(db); n = 0; } };
+  for (const d of list) {
+    if (d.ex) {
+      const patch = {}; if (d.rate !== null && d.rate > 0) patch.rate = d.rate; if (d.min !== null) patch.min = d.min; if (d.rq !== null) patch.reorderQty = d.rq; if (d.cat && !d.ex.cat) patch.cat = d.cat;
+      if (d.stock !== null && r3(d.stock - num(d.ex.stock)) !== 0) { patch.stock = d.stock; addTxn(b, {itemId: d.ex.id, name: d.ex.name, unit: d.ex.unit, qty: r3(d.stock - num(d.ex.stock)), type: 'ADJUST', date: today(), note: 'Excel import'}); n++; }
+      if (Object.keys(patch).length) { b.update(F.doc(db, 'inv_items', d.ex.id), patch); n++; }
+    } else {
+      const ref = F.doc(F.collection(db, 'inv_items')), stock = d.stock || 0;
+      b.set(ref, {name: d.name, unit: d.unit, cat: d.cat, min: d.min || 0, reorderQty: d.rq || 0, rate: d.rate || 0, stock, deleted: false}); n++;
+      if (stock) { addTxn(b, {itemId: ref.id, name: d.name, unit: d.unit, qty: stock, type: 'OPENING', date: today(), note: 'Excel import'}); n++; }
+    }
+    if (n >= 400) await flush();
+  }
+  await flush(); imp.wb = null; toast(`✓ ${list.length} material import ho gaye`);
+};
+
+// Models ka order: ↑↓ dabao → sab models ko 1,2,3… number mil jata hai (thekedar ki list mein bhi yahi order)
+I.moveModel = async (id, d) => {
+  const list = st.models.slice(), i = list.findIndex(m => m.id === id), j = i + d;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  const b = F.writeBatch(db); list.forEach((m, k) => { if (m.order !== k + 1) b.update(F.doc(db, 'models', m.id), {order: k + 1}); });
+  try { await b.commit(); } catch (e) { toast(e.message, true); }
+};
 I.itemModal = id => {
   const it = id ? item(id) : null, cats = [...new Set(st.items.map(i => i.cat).filter(Boolean))];
   openModal({title: it ? 'Edit — ' + it.name : 'Naya raw material',
@@ -123,13 +220,13 @@ I.delItem = async id => {
 function renderModels(){
   if (S.tab !== 'inv:models') return;
   $('#view').innerHTML = `
-  <div class="bar"><h2>Stabilizer Models</h2><button class="primary" onclick="I.modelModal()">+ Naya model</button></div>
-  <p class="small muted">BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
+  <div class="bar"><h2>Stabilizer Models</h2>${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</div>
+  <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
   <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
-    <div class="l2"><span>${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
+    <div class="l2"><span>${m.size ? `<span class="pill p-info">${fmt(m.size.min)}–${fmt(m.size.max)} ${esc(m.size.unit)}</span> ` : ''}${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
     ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${fmt(b.qty)} ${esc(it?.unit || '')}`; }).join(' · ')}</div>` : ''}
     <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button>
-      <button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button></div></div>`; }).join('')}</div>`
+      ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi model nahi. Jaise "5 kVA Mainline".</div>'}</div>`;
 }
 function bomRow(itemId = '', qty = ''){
@@ -140,8 +237,12 @@ I.addBom = () => $('#bomRows').insertAdjacentHTML('beforeend', bomRow());
 I.modelModal = id => {
   const m = id ? model(id) : null;
   openModal({title: m ? 'Edit — ' + m.name : 'Naya stabilizer model',
-    body: `<label>Model ka naam<input name="nm" required value="${esc(m?.name)}" placeholder="e.g. 5 kVA Mainline"></label>
+    body: `<label>Model ka naam<input name="nm" required value="${esc(m?.name)}" placeholder="e.g. 5 kVA Mainline / 1-300 Amp Dimmer" oninput="I.guessSize(this)"></label>
       ${m ? '' : '<label>Abhi kitne ready pieces hain<input name="stock" type="number" step="1" min="0" value="0"></label>'}
+      <div class="box" style="margin:8px 0;padding:10px"><b>Size wala product? (jaise Dimmer 1–300 Amp)</b>
+        <p class="small muted" style="margin:4px 0 6px">Bharoge toh thekedar entry mein pehle range, phir chhoti range, phir exact size chunega (1–300 → 1–50 → 1–10 → 6 Amp).</p>
+        <div class="two"><label>Unit<input name="su" list="sunits" value="${esc(m?.size?.unit || '')}" placeholder="Amp / kVA (khaali = size nahi)"></label><div class="two"><label>Se<input name="smin" type="number" min="0" step="any" value="${m?.size ? m.size.min : ''}" placeholder="1"></label><label>Tak<input name="smax" type="number" min="0" step="any" value="${m?.size ? m.size.max : ''}" placeholder="300"></label></div></div>
+        <datalist id="sunits"><option value="Amp"><option value="kVA"><option value="Watt"></datalist></div>
       <b>BOM — 1 piece mein kitna material</b>
       ${st.items.length ? `<div id="bomRows" style="margin-top:6px">${m && m.bom.length ? m.bom.map(b => bomRow(b.itemId, b.qty)).join('') : bomRow()}</div><button type="button" class="sm" onclick="I.addBom()">+ Material</button>`
         : '<p class="small muted">Pehle Stock tab mein raw material daalo, phir BOM ban payega. Model abhi bhi save ho jayega.</p>'}`,
@@ -151,12 +252,20 @@ I.modelModal = id => {
       const merged = {};
       f.querySelectorAll('.bomrow').forEach(r => { const q = num(r.querySelector('.bq').value), iid = r.querySelector('.bi').value; if (q > 0 && iid) merged[iid] = r3((merged[iid] || 0) + q); });
       const bom = Object.keys(merged).map(k => ({itemId: k, qty: merged[k]}));
-      if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom}); toast('✓ Saved'); return; }
+      const su = val(f, 'su').trim().slice(0, 10), smin = num(val(f, 'smin')), smax = num(val(f, 'smax'));
+      if (su && !(smax > smin && smin >= 0)) return 'Size ka "Se" aur "Tak" sahi daalo (jaise 1 se 300).';
+      const size = su ? {unit: su, min: smin, max: smax} : null;
+      if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom, size}); toast('✓ Saved'); return; }
       const stock = Math.max(0, Math.round(num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'models')), b = F.writeBatch(db);
-      b.set(ref, {name, bom, stock, active: true, deleted: false});
+      b.set(ref, {name, bom, size, stock, active: true, deleted: false});
       if (stock) addTxn(b, {modelId: ref.id, name, unit: 'pcs', qty: stock, type: 'OPENING', date: today(), note: 'Starting ready stock'});
       await b.commit(); toast('✓ Saved');
     }});
+};
+I.guessSize = el => {   // "1-300 Amp Dimmer" likha toh size apne aap bhar do
+  const m = el.value.match(/(\d+(?:\.\d+)?)\s*[-–to]+\s*(\d+(?:\.\d+)?)\s*(amp|a\b|kva|watt|w\b)/i), f = el.form; if (!m || !f) return;
+  const u = /^k/i.test(m[3]) ? 'kVA' : /^w/i.test(m[3]) ? 'Watt' : 'Amp';
+  if (!f.su.value) f.su.value = u; if (!f.smin.value) f.smin.value = m[1]; if (!f.smax.value) f.smax.value = m[2];
 };
 I.produce = id => {
   const m = model(id); if (!m.bom.length) { toast('Pehle is model ka BOM daalo (Edit / BOM).', true); return; }
@@ -232,9 +341,9 @@ function renderOrders(){
   const need = Object.keys(a.totalNeed).map(id => { const it = item(id), n = r3(a.totalNeed[id]), h = it ? it.stock : 0; return {it, n, h, short: r3(n - h)}; }).sort((x, y) => y.short - x.short);
   const card = o => `<div class="ei"><div class="l1"><b>${esc(o.customer)}</b><span class="small muted">Due: ${esc(o.dueDate || '—')}</span></div>
     <div class="l2"><span>${linesTxt(o)}</span></div>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ''}<div style="margin-top:4px">${statusHtml(o, a)}</div>
-    <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button><button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>` : ''}<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button></div></div>`;
+    <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button>${isOwner() ? `<button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>` : ''}` : ''}${isOwner() ? `<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`;
   $('#view').innerHTML = `
-  <div class="bar"><h2>Orders</h2><button class="primary" onclick="I.orderModal()">+ Naya order</button></div>
+  <div class="bar"><h2>Orders</h2>${isOwner() ? '<button class="primary" onclick="I.orderModal()">+ Naya order</button>' : ''}</div>
   <div class="box"><h3>Pending (${a.pending.length}) — due date ke hisaab se</h3>${a.pending.length ? `<div class="elist">${a.pending.map(card).join('')}</div>` : '<div class="empty">Koi pending order nahi.</div>'}</div>
   <div class="box"><h3>🧮 Pending orders ke liye material</h3>${need.length ? `<table><tr><th>Material</th><th class="num">Chahiye</th><th class="num">Hai</th><th class="num">Kharidna</th></tr>
     ${need.map(r => `<tr><td>${esc(r.it?.name || '?')}</td><td class="num">${fmt(r.n)} ${esc(r.it?.unit)}</td><td class="num">${fmt(r.h)}</td><td class="num">${r.short > 0 ? `<b class="bad">${fmt(r.short)}</b>` : '<span class="pill p-ok">Enough</span>'}</td></tr>`).join('')}</table>`
@@ -286,7 +395,7 @@ const TYPE = {OPENING: ['Opening', 'p-info'], IN: ['IN', 'p-ok'], OUT: ['OUT', '
   ISSUE: ['Thekedar ko diya', 'p-warn'], RETURN: ['Thekedar se wapas', 'p-ok'], JOBDONE: ['Thekedar se bana', 'p-ok']};
 function watchHist(){
   loading();
-  S.unsubs.push(F.onSnapshot(F.collection(db, 'inv_txns'), s => { st.txns = docs(s).filter(alive).sort((a, b) => (b.at?.seconds || 9e9) - (a.at?.seconds || 9e9)); renderHist(); }, fail));
+  S.unsubs.push(F.onSnapshot(F.query(F.collection(db, 'inv_txns'), F.orderBy('at', 'desc'), F.limit(400)), s => { st.txns = docs(s).filter(alive).sort((a, b) => (b.at?.seconds || 9e9) - (a.at?.seconds || 9e9)); renderHist(); }, fail));
 }
 I.search = v => { st.q = v; renderHist(); };
 function renderHist(){
@@ -304,9 +413,9 @@ function renderHist(){
 I.delTxn = async id => { try { await trash('inv_txns', id, 'History entry'); } catch (e) { toast(e.message, true); } };
 
 export const SECTION = {key: 'inv', label: 'Inventory', icon: '📦', tabs: [
-  {k: 'stock', label: 'Stock', roles: ['owner', 'head'], open: () => { loading(); watch(renderStock); }},
-  {k: 'reorder', label: 'Kharidna hai', roles: ['owner'], open: () => { loading(); watch(renderReorder); }},
-  {k: 'models', label: 'Models & BOM', roles: ['owner'], open: () => { loading(); watch(renderModels); }},
-  {k: 'orders', label: 'Orders', roles: ['owner'], open: () => { loading(); watchOrders(); }},
-  {k: 'hist', label: 'History', roles: ['owner', 'head'], open: watchHist}
+  {k: 'stock', label: 'Stock', roles: ['owner', 'head', 'store'], open: () => { loading(); watch(renderStock); }},
+  {k: 'reorder', label: 'Kharidna hai', roles: ['owner', 'store'], open: () => { loading(); watch(renderReorder); }},
+  {k: 'models', label: 'Models & BOM', roles: ['owner', 'store'], open: () => { loading(); watch(renderModels); }},
+  {k: 'orders', label: 'Orders', roles: ['owner', 'store'], open: () => { loading(); watchOrders(); }},
+  {k: 'hist', label: 'History', roles: ['owner', 'head', 'store'], open: watchHist}
 ]};

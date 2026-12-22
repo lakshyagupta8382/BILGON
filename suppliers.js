@@ -1,5 +1,5 @@
 // BILGON — Suppliers: multiple suppliers, purchase orders, maal entry, receive + QC (→ stock IN), payments, hisaab, report card
-import { CONFIG, F, db, $, esc, num, r2, r3, fmt, rs, today, byName, monthLabel, alive, docs, toast, loading, fail, S, isOwner, openModal, val, trash,
+import { CONFIG, F, db, $, esc, num, r2, r3, fmt, rs, today, byName, monthLabel, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash,
   myEmail, toEmail, addDays, daysBetween, printDoc } from './core.js';
 
 const SP = {}; window.SP = SP;
@@ -13,10 +13,10 @@ const mine = (col) => F.query(F.collection(db, col), F.where('loginEmail', '==',
 
 /* ---------- live data ---------- */
 function watch(after){
-  const need = isOwner() ? ['s', 'p', 'e', 'pay', 'po', 'i'] : ['p', 'e', 'pay', 'po'];
+  const need = isMgr() ? ['s', 'p', 'e', 'pay', 'po', 'i'] : ['p', 'e', 'pay', 'po'];
   const got = {}; const done = k => { got[k] = 1; if (need.every(x => got[x])) after(); };
   const on = (q, set, k) => S.unsubs.push(F.onSnapshot(q, s => { set(docs(s).filter(alive)); done(k); }, fail));
-  if (isOwner()) {
+  if (isMgr()) {
     on(F.collection(db, 'suppliers'), v => st.sups = v.sort(byName), 's');
     on(F.collection(db, 'sp_products'), v => st.products = v.sort(byName), 'p');
     on(F.collection(db, 'sp_entries'), v => st.entries = v, 'e');
@@ -37,9 +37,9 @@ export async function supplierMe(){
   return st.me;
 }
 function ensureSel(){ if (!st.sel || !st.sups.some(s => s.id === st.sel)) st.sel = st.sups[0]?.id || ''; return st.sel; }
-const curSup = () => isOwner() ? ensureSel() : st.me?.id;
+const curSup = () => isMgr() ? ensureSel() : st.me?.id;
 function supPicker(onchange){
-  if (!isOwner()) return '';
+  if (!isMgr()) return '';
   ensureSel();
   return `<select onchange="SP.pick(this.value,'${onchange}')" style="width:auto;max-width:200px">${st.sups.map(s => `<option value="${s.id}" ${s.id === st.sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>`;
 }
@@ -81,12 +81,12 @@ function renderList(){
   if (S.tab !== 'sup:list') return;
   if (migrateIfNeeded() === true) return;
   $('#view').innerHTML = `
-  <div class="bar"><h2>Suppliers</h2><button class="primary" onclick="SP.supModal()">+ Naya supplier</button></div>
+  <div class="bar"><h2>Suppliers</h2>${isOwner() ? '<button class="primary" onclick="SP.supModal()">+ Naya supplier</button>' : ''}</div>
   <p class="small muted">Har supplier ka apna login hota hai. Woh sirf apna maal, PO aur hisaab dekhta hai.</p>
   <div class="box">${st.sups.length ? `<div class="elist">${st.sups.map(s => { const c = score(s.id); return `<div class="ei"><div class="l1"><b>${esc(s.name)}</b><b class="${c.baaki > 0 ? 'bad' : 'ok'}">${rs(c.baaki)} baaki</b></div>
     <div class="l2"><span>${s.phone ? '📞 ' + esc(s.phone) + ' · ' : ''}Login: ${esc(s.loginEmail || '—')} · Lead ${num(s.leadDays) || '?'} din</span><span>${c.pending ? `<span class="pill p-warn">${c.pending} check baaki</span>` : ''}</span></div>
     <div class="l2"><span>⏱ Time pe: <b>${c.onTimePct === null ? '—' : c.onTimePct + '%'}</b> · ❌ Reject: <b>${c.rejPct === null ? '—' : c.rejPct + '%'}</b> · Entries: ${c.count}</span></div>
-    <div class="acts"><button class="sm" onclick="SP.open('${s.id}','khata')">Hisaab</button><button class="sm" onclick="SP.open('${s.id}','report')">Report card</button><button class="sm" onclick="SP.supModal('${s.id}')">Edit</button><button class="sm del" onclick="SP.delSup('${s.id}')">Delete</button></div></div>`; }).join('')}</div>`
+    <div class="acts"><button class="sm" onclick="SP.open('${s.id}','khata')">Hisaab</button><button class="sm" onclick="SP.open('${s.id}','report')">Report card</button>${isOwner() ? `<button class="sm" onclick="SP.supModal('${s.id}')">Edit</button><button class="sm del" onclick="SP.delSup('${s.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi supplier nahi. "+ Naya supplier" se jodo.</div>'}</div>`;
 }
 SP.open = (id, tab) => { st.sel = id; BILGON.open('sup:' + tab); };
@@ -144,7 +144,7 @@ function renderReport(){
 const poRecv = p => { const m = {}; st.entries.filter(e => e.poId === p.id && e.verified).forEach(e => m[e.productName.toLowerCase()] = (m[e.productName.toLowerCase()] || 0) + num(e.okQty ?? e.qty)); return m; };
 function renderPOs(){
   if (S.tab !== 'sup:po') return;
-  const own = isOwner(), list = st.pos.filter(p => own ? (st.poSel === '*' || p.supplierId === st.poSel) : true)
+  const own = isMgr(), list = st.pos.filter(p => own ? (st.poSel === '*' || p.supplierId === st.poSel) : true)
     .sort((a, b) => ['Open', 'Dispatched', 'Closed', 'Cancelled'].indexOf(a.status) - ['Open', 'Dispatched', 'Closed', 'Cancelled'].indexOf(b.status) || b.date.localeCompare(a.date));
   const pill = p => p.status === 'Open' ? (p.expected && p.expected < today() ? '<span class="pill p-bad">Late</span>' : '<span class="pill p-info">Open</span>')
     : p.status === 'Dispatched' ? '<span class="pill p-warn">🚚 Supplier ne bhej diya</span>' : p.status === 'Closed' ? '<span class="pill p-ok">✓ Poora mila</span>' : '<span class="pill p-grey">Cancel</span>';
@@ -155,7 +155,7 @@ function renderPOs(){
     <div class="l2"><span>${esc(p.date)} → chahiye ${esc(p.expected || '—')}</span><span>${rs(p.lines.reduce((s, l) => s + num(l.qty) * num(l.rate), 0))}</span></div>
     <div class="small">${p.lines.map(l => { const g = rcv[l.name.toLowerCase()] || 0; return `${esc(l.name)}: <b>${fmt(l.qty)} ${esc(l.unit)}</b>${g ? ` <span class="${g >= l.qty ? 'ok' : 'muted'}">(mila ${fmt(g)})</span>` : ''}${num(l.rate) ? ' @ ' + rs(l.rate) : ''}`; }).join('<br>')}</div>
     ${p.supNote ? `<div class="small muted">Supplier: ${esc(p.supNote)}</div>` : ''}
-    <div class="acts">${own ? `<button class="sm" onclick="SP.printPO('${p.id}')">🖨 Print / Share</button>${['Open', 'Dispatched'].includes(p.status) ? `<button class="sm okb" onclick="SP.setPO('${p.id}','Closed')">✓ Close</button><button class="sm" onclick="SP.poModal('${p.id}')">Edit</button><button class="sm" onclick="SP.setPO('${p.id}','Cancelled')">Cancel</button>` : ''}<button class="sm del" onclick="SP.delPO('${p.id}')">Delete</button>`
+    <div class="acts">${own ? `<button class="sm" onclick="SP.printPO('${p.id}')">🖨 Print / Share</button>${['Open', 'Dispatched'].includes(p.status) ? `<button class="sm okb" onclick="SP.setPO('${p.id}','Closed')">✓ Close</button><button class="sm" onclick="SP.poModal('${p.id}')">Edit</button><button class="sm" onclick="SP.setPO('${p.id}','Cancelled')">Cancel</button>` : ''}${isOwner() ? `<button class="sm del" onclick="SP.delPO('${p.id}')">Delete</button>` : ''}`
       : (p.status === 'Open' ? `<button class="sm okb" onclick="SP.dispatchPO('${p.id}')">🚚 Bhej diya</button>` : '')}</div></div>`; }).join('')}</div>` : '<div class="empty">Koi PO nahi.</div>'}</div>`;
 }
 SP.poModal = async (id, prefill) => {
@@ -219,9 +219,9 @@ function renderEntry(){
   if ($('#entryForm') && $('#entryForm').dataset.sid === sid) { $('#recentBox').innerHTML = recentHtml(recent); return; }
   const openPOs = st.pos.filter(p => p.supplierId === sid && ['Open', 'Dispatched'].includes(p.status));
   $('#view').innerHTML = `
-  ${isOwner() ? `<div class="bar"><h2>Maal Entry</h2>${supPicker('entry')}</div>` : ''}
-  ${isOwner() && !sid ? '<div class="box"><div class="empty">Pehle Suppliers mein supplier jodo.</div></div>' : `
-  <div class="box" id="entryForm" data-sid="${sid}"><h3>📦 Naya maal${isOwner() ? ' (owner entry)' : ' bhejna'}</h3>
+  ${isMgr() ? `<div class="bar"><h2>Maal Entry</h2>${supPicker('entry')}</div>` : ''}
+  ${isMgr() && !sid ? '<div class="box"><div class="empty">Pehle Suppliers mein supplier jodo.</div></div>' : `
+  <div class="box" id="entryForm" data-sid="${sid}"><h3>📦 Naya maal${isMgr() ? ' (hamari entry)' : ' bhejna'}</h3>
     <div class="two"><label>Date<input id="eDate" type="date" value="${today()}" max="${today()}"></label><label>Bill / Challan no.<input id="eBill" placeholder="optional"></label></div>
     ${openPOs.length ? `<label>Kis PO ka maal hai?<select id="ePO"><option value="">— Bina PO —</option>${openPOs.map(p => `<option value="${p.id}">PO #${esc(p.no)} (${esc(p.date)})</option>`).join('')}</select></label>` : ''}
     <div id="eRows">${rowHtml()}</div><button class="sm" onclick="SP.addRow()">+ Aur product</button>
@@ -237,7 +237,7 @@ function entryItem(e, acts){
     ${e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}
     <div class="acts">${e.verified ? `<span class="pill p-ok">✓ Mila ${fmt(e.okQty ?? e.qty)}</span>` : '<span class="pill p-warn">⏳ Check baaki</span>'}${acts || ''}</div></div>`;
 }
-const recentHtml = list => `<h3>Haal ki entries</h3>${list.length ? `<div class="elist">${list.map(e => entryItem(e, !isOwner() && !e.verified ? `<button class="sm" onclick="SP.editEntry('${e.id}')">Edit</button>` : '')).join('')}</div>` : '<div class="empty">Abhi koi entry nahi.</div>'}`;
+const recentHtml = list => `<h3>Haal ki entries</h3>${list.length ? `<div class="elist">${list.map(e => entryItem(e, !isMgr() && !e.verified ? `<button class="sm" onclick="SP.editEntry('${e.id}')">Edit</button>` : '')).join('')}</div>` : '<div class="empty">Abhi koi entry nahi.</div>'}`;
 SP.addRow = () => $('#eRows').insertAdjacentHTML('beforeend', rowHtml());
 SP.prodChanged = sel => {
   const row = sel.closest('.erow');
@@ -249,7 +249,7 @@ SP.prodChanged = sel => {
 };
 SP.recalc = () => { let t = 0; document.querySelectorAll('#eRows .erow').forEach(r => { const a = r2(num(r.querySelector('.eq').value) * num(r.querySelector('.er').value)); r.querySelector('.amt').textContent = rs(a); t += a; }); $('#eTotal').textContent = rs(t); };
 SP.saveEntry = async () => {
-  const sid = curSup(), s = isOwner() ? sup(sid) : {loginEmail: myEmail()};
+  const sid = curSup(), s = isMgr() ? sup(sid) : {loginEmail: myEmail()};
   const date = $('#eDate').value, bill = $('#eBill').value.trim().slice(0, 40), note = $('#eNote').value.trim().slice(0, 200), poId = $('#ePO')?.value || '';
   if (!date || date > today()) { toast('Date sahi daalo', true); return; }
   const rows = [...document.querySelectorAll('#eRows .erow')].map(r => ({pid: r.querySelector('.ep').value, qty: num(r.querySelector('.eq').value), rate: num(r.querySelector('.er').value)}));
@@ -262,7 +262,7 @@ SP.saveEntry = async () => {
     good.forEach(r => { const p = st.products.find(x => x.id === r.pid);
       b.set(F.doc(F.collection(db, 'sp_entries')), {supplierId: sid, loginEmail: s.loginEmail || '', poId, date, billNo: bill, productId: p.id, productName: p.name, unit: p.unit, qty: r2(r.qty), rate: r2(r.rate), note, by: S.role, at: F.serverTimestamp(), verified: false, deleted: false}); });
     await b.commit();
-    toast('✓ Save ho gaya — ' + good.length + ' item' + (isOwner() ? '. Ab Hisaab mein "Maal mila" karo.' : '')); $('#view').innerHTML = ''; renderEntry();
+    toast('✓ Save ho gaya — ' + good.length + ' item' + (isMgr() ? '. Ab Hisaab mein "Maal mila" karo.' : '')); $('#view').innerHTML = ''; renderEntry();
   } catch (e) { toast('Save nahi hua: ' + e.message, true); } finally { if ($('#eSave')) $('#eSave').disabled = false; }
 };
 
@@ -272,7 +272,7 @@ async function stockMove(e, itemId, q, rate, note){
   const b = F.writeBatch(db), upd = {stock: F.increment(r3(q))};
   if (rate !== null) upd.rate = r2(rate);
   b.update(F.doc(db, 'inv_items', itemId), upd);
-  b.set(F.doc(F.collection(db, 'inv_txns')), {itemId, name: e.productName, unit: e.unit, qty: r3(q), type: 'SUPPLIER', date: e.recvDate || e.date || today(), note, ref: e.id, by: 'owner', at: F.serverTimestamp(), deleted: false});
+  b.set(F.doc(F.collection(db, 'inv_txns')), {itemId, name: e.productName, unit: e.unit, qty: r3(q), type: 'SUPPLIER', date: e.recvDate || e.date || today(), note, ref: e.id, by: S.role, at: F.serverTimestamp(), deleted: false});
   await b.commit();
 }
 export async function reverseEntry(e, sign){   // used by trash/restore
@@ -339,7 +339,7 @@ async function productModal(p, after){
       const name = val(f, 'nm').trim().slice(0, 80); if (!name) return 'Naam daalo.';
       if (st.products.some(x => x.id !== p?.id && x.supplierId === sid && String(x.name).toLowerCase() === name.toLowerCase())) return 'Ye product pehle se list mein hai.';
       const ref = p ? F.doc(db, 'sp_products', p.id) : F.doc(F.collection(db, 'sp_products'));
-      const loginEmail = isOwner() ? (sup(sid).loginEmail || '') : myEmail();
+      const loginEmail = isMgr() ? (sup(sid).loginEmail || '') : myEmail();
       const data = {supplierId: sid, loginEmail, name, unit: val(f, 'unit').trim().slice(0, 12) || 'pcs', rate: r2(Math.max(0, num(val(f, 'rate')))), active: p ? p.active !== false : true, addedBy: p ? (p.addedBy || 'owner') : S.role, deleted: false};
       if (p?.itemId) data.itemId = p.itemId;
       await F.setDoc(ref, data);
@@ -353,13 +353,13 @@ SP.toggleProduct = async id => { const p = st.products.find(x => x.id === id); t
 SP.delProduct = async id => { try { await trash('sp_products', id, st.products.find(x => x.id === id).name); } catch (e) { toast(e.message, true); } };
 function renderProducts(){
   if (S.tab !== 'sup:products') return;
-  const sid = curSup(), own = isOwner(), ps = st.products.filter(p => p.supplierId === sid).sort((a, b) => (a.active === false) - (b.active === false) || byName(a, b));
+  const sid = curSup(), own = isMgr(), ps = st.products.filter(p => p.supplierId === sid).sort((a, b) => (a.active === false) - (b.active === false) || byName(a, b));
   $('#view').innerHTML = `
   <div class="bar"><h2>Products</h2>${supPicker('products')}<button class="primary" onclick="SP.newProduct()">+ Naya product</button></div>
   <p class="small muted">${own ? 'Supplier ki list. "Maal mila" karte waqt har product inventory ke material se jud jata hai.' : 'List mein product na ho toh yahan se jodo.'}</p>
   <div class="box">${ps.length ? `<div class="elist">${ps.map(p => `<div class="ei"><div class="l1"><b>${esc(p.name)}</b><b>${num(p.rate) ? rs(p.rate) + '/' + esc(p.unit) : esc(p.unit)}</b></div>
-    <div class="l2"><span>${p.addedBy === 'supplier' ? 'Supplier ne joda' : 'Owner ne joda'}${own && p.itemId ? ' · 🔗 ' + esc((st.items.find(i => i.id === p.itemId) || {}).name || '') : ''}</span><span>${p.active === false ? 'Inactive' : ''}</span></div>
-    ${own ? `<div class="acts"><button class="sm" onclick="SP.editProduct('${p.id}')">Edit</button><button class="sm" onclick="SP.toggleProduct('${p.id}')">${p.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="SP.delProduct('${p.id}')">Delete</button></div>` : ''}</div>`).join('')}</div>`
+    <div class="l2"><span>${p.addedBy === 'supplier' ? 'Supplier ne joda' : 'Humne joda'}${own && p.itemId ? ' · 🔗 ' + esc((st.items.find(i => i.id === p.itemId) || {}).name || '') : ''}</span><span>${p.active === false ? 'Inactive' : ''}</span></div>
+    ${own ? `<div class="acts"><button class="sm" onclick="SP.editProduct('${p.id}')">Edit</button><button class="sm" onclick="SP.toggleProduct('${p.id}')">${p.active === false ? 'Activate' : 'Inactive'}</button>${isOwner() ? `<button class="sm del" onclick="SP.delProduct('${p.id}')">Delete</button>` : ''}</div>` : ''}</div>`).join('')}</div>`
     : '<div class="empty">Abhi koi product nahi.</div>'}</div>`;
 }
 
@@ -367,7 +367,7 @@ function renderProducts(){
 SP.setMonth = v => { if (v) { st.month = v; renderKhata(); } };
 function renderKhata(){
   if (S.tab !== 'sup:khata') return;
-  const own = isOwner(), sid = curSup(), ym = st.month, start = ym + '-01', end = ym + '-31';
+  const own = isMgr(), boss = isOwner(), sid = curSup(), ym = st.month, start = ym + '-01', end = ym + '-31';
   const live = st.entries.filter(e => e.supplierId === sid), pays = st.payments.filter(p => p.supplierId === sid);
   const opening = r2(live.filter(e => e.date < start).reduce((s, e) => s + amt(e), 0) - pays.filter(p => p.date < start).reduce((s, p) => s + num(p.amount), 0));
   const me = live.filter(e => e.date >= start && e.date <= end).sort((a, b) => b.date.localeCompare(a.date) || (b.at?.seconds || 0) - (a.at?.seconds || 0));
@@ -387,12 +387,12 @@ function renderKhata(){
     ${prodRows.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="num">${fmt(p.qty)} ${esc(p.unit)}</td><td class="num hm">${p.rej ? fmt(p.rej) : '—'}</td><td class="num"><b>${rs(p.amount)}</b></td></tr>`).join('')}
     <tr><td><b>Total</b></td><td></td><td class="hm"></td><td class="num"><b>${rs(maal)}</b></td></tr></table>` : '<div class="empty">Is mahine koi maal nahi aaya.</div>'}</div>
   <div class="box"><h3>Saari entries (${me.length})</h3>${me.length ? `<div class="elist">${me.map(e => entryItem(e, own
-      ? (e.verified ? `<button class="sm" onclick="SP.untick('${e.id}')">Untick</button>` : `<button class="sm okb" onclick="SP.receive('${e.id}')">✓ Maal mila</button>`) + `<button class="sm" onclick="SP.editEntry('${e.id}')">Edit</button><button class="sm del" onclick="SP.trashEntry('${e.id}')">Delete</button>`
+      ? (e.verified ? `<button class="sm" onclick="SP.untick('${e.id}')">Untick</button>` : `<button class="sm okb" onclick="SP.receive('${e.id}')">✓ Maal mila</button>`) + `<button class="sm" onclick="SP.editEntry('${e.id}')">Edit</button>` + (boss ? `<button class="sm del" onclick="SP.trashEntry('${e.id}')">Delete</button>` : '')
       : (!e.verified ? `<button class="sm" onclick="SP.editEntry('${e.id}')">Edit</button>` : ''))).join('')}</div>` : '<div class="empty">Koi entry nahi.</div>'}</div>
-  <div class="box"><div class="bar" style="margin:0 0 10px"><h3 style="margin:0 auto 0 0">💰 Payments — ${monthLabel(ym)}</h3><button class="primary sm" onclick="SP.payModal()">${own ? '+ Payment diya' : '+ Payment mila'}</button></div>
+  <div class="box"><div class="bar" style="margin:0 0 10px"><h3 style="margin:0 auto 0 0">💰 Payments — ${monthLabel(ym)}</h3>${own && !boss ? '' : `<button class="primary sm" onclick="SP.payModal()">${own ? '+ Payment diya' : '+ Payment mila'}</button>`}</div>
     ${mp.length ? `<div class="elist">${mp.map(p => `<div class="ei"><div class="l1"><b>${esc(p.mode)}</b><b class="ok">${rs(p.amount)}</b></div>
       <div class="l2"><span>${esc(p.date)} · ${p.by === 'supplier' ? 'Supplier ne likha' : 'Owner ne likha'}</span><span>${esc(p.note)}</span></div>
-      ${(own || p.by === 'supplier') ? `<div class="acts"><button class="sm" onclick="SP.payModal('${p.id}')">Edit</button>${own ? `<button class="sm del" onclick="SP.trashPay('${p.id}')">Delete</button>` : ''}</div>` : ''}</div>`).join('')}</div>`
+      ${(boss || (!own && p.by === 'supplier')) ? `<div class="acts"><button class="sm" onclick="SP.payModal('${p.id}')">Edit</button>${own ? `<button class="sm del" onclick="SP.trashPay('${p.id}')">Delete</button>` : ''}</div>` : ''}</div>`).join('')}</div>`
     : '<div class="empty">Is mahine koi payment nahi.</div>'}</div>`}`;
 }
 SP.payModal = id => {
@@ -415,12 +415,12 @@ SP.trashPay = async id => { try { await trash('sp_payments', id, 'Payment'); } c
 
 const RENDER = {list: renderList, report: renderReport, po: renderPOs, entry: renderEntry, khata: renderKhata, products: renderProducts};
 export const SECTION = {key: 'sup', label: 'Suppliers', icon: '🚚', tabs: [
-  {k: 'list', label: 'Suppliers', roles: ['owner'], open: () => watch(renderList)},
-  {k: 'po', label: 'Purchase Orders', roles: ['owner'], open: () => watch(renderPOs)},
-  {k: 'khata', label: 'Hisaab', roles: ['owner'], open: () => watch(renderKhata)},
-  {k: 'entry', label: 'Maal Entry', roles: ['owner', 'supplier'], open: () => watch(renderEntry)},
+  {k: 'list', label: 'Suppliers', roles: ['owner', 'store'], open: () => watch(renderList)},
+  {k: 'po', label: 'Purchase Orders', roles: ['owner', 'store'], open: () => watch(renderPOs)},
+  {k: 'khata', label: 'Hisaab', roles: ['owner', 'store'], open: () => watch(renderKhata)},
+  {k: 'entry', label: 'Maal Entry', roles: ['owner', 'store', 'supplier'], open: () => watch(renderEntry)},
   {k: 'po', label: 'Mere Orders', roles: ['supplier'], open: () => watch(renderPOs)},
   {k: 'khata', label: 'Mera Hisaab', roles: ['supplier'], open: () => watch(renderKhata)},
-  {k: 'report', label: 'Report card', roles: ['owner'], open: () => watch(renderReport)},
-  {k: 'products', label: 'Products', roles: ['owner', 'supplier'], open: () => watch(renderProducts)}
+  {k: 'report', label: 'Report card', roles: ['owner', 'store'], open: () => watch(renderReport)},
+  {k: 'products', label: 'Products', roles: ['owner', 'store', 'supplier'], open: () => watch(renderProducts)}
 ]};

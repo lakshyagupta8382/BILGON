@@ -56,6 +56,8 @@ const W = {
   manga: 'मंगा', milne: 'मिलने', na: 'ना', pata: 'पता', rahega: 'रहेगा', waqt: 'वक़्त', wise: 'के हिसाब से', body: 'बॉडी', cheque: 'चेक', payega: 'पाएगा', wire: 'तार', closing: 'आखिरी', expected: 'आने की तारीख',
   active: 'चालू', between: 'बीच', by: 'ने', low: 'कम', match: 'मिलान', need: 'ज़रूरत', not: 'नहीं', wrong: 'गलत', at: 'पर',
   wiring: 'वायरिंग', fitting: 'फिटिंग', testing: 'टेस्टिंग', painting: 'पेंटिंग', packing: 'पैकिंग', soldering: 'सोल्डरिंग', options: 'विकल्प', option: 'विकल्प',
+  store: 'स्टोर', humne: 'हमने', hamari: 'हमारी',
+  kamai: 'कमाई', banata: 'बनाता', banane: 'बनाने', judti: 'जुड़ती', badloge: 'बदलोगे', lagega: 'लगेगा', product: 'प्रोडक्ट', kul: 'कुल',
   // din aur mahine
   sun: 'रवि', mon: 'सोम', tue: 'मंगल', wed: 'बुध', thu: 'गुरु', fri: 'शुक्र', sat: 'शनि',
   january: 'जनवरी', february: 'फ़रवरी', march: 'मार्च', april: 'अप्रैल', may: 'मई', june: 'जून', july: 'जुलाई', august: 'अगस्त', september: 'सितंबर', october: 'अक्टूबर', november: 'नवंबर', december: 'दिसंबर',

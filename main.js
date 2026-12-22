@@ -11,12 +11,13 @@ startI18n();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 const SECTIONS = [HOME, INV, SUP, TH, TRASH];
-const ROLE_NAME = {owner: 'Owner', head: 'Head', supplier: 'Supplier', thekedar: 'Thekedar'};
+const ROLE_NAME = {store: 'Store head', owner: 'Owner', head: 'Head', supplier: 'Supplier', thekedar: 'Thekedar'};
 
 /* Role comes from the Firebase rules (no phone numbers in this public code):
    owner can read customer orders, head can read stock, suppliers/thekedars have a login card. */
 async function detectRole(){
   const probe = async q => { try { await F.getDocs(q); return true; } catch (e) { if (e.code === 'permission-denied') return false; throw e; } };
+  try { const d = await F.getDoc(F.doc(db, 'store_logins', myEmail())); if (d.exists()) return 'store'; } catch (e) { if (e.code !== 'permission-denied') throw e; }
   if (await probe(F.query(F.collection(db, 'inv_orders'), F.limit(1)))) return 'owner';
   if (await probe(F.query(F.collection(db, 'inv_items'), F.limit(1)))) return 'head';
   const me = myEmail();

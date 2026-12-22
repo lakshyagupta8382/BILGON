@@ -27,6 +27,14 @@ export const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 export const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, {numeric: true});
 // Product / model order: owner ka set kiya order (↑↓) pehle; baaki mein naam ka sabse bada number pehle (1-300 Amp → 1-50 → 1-10)
 const bigNum = s => Math.max(0, ...(String(s).replace(/,/g, '').match(/\d+(\.\d+)?/g) || []).map(Number));
+// Size range: model mein set hai toh wahi, warna naam se ("1-300 Amp Dimmer" → 1–300 Amp). size: false = jaan-boojh ke band
+export const sizeOf = m => {
+  if (!m || m.size === false) return null;
+  if (m.size && m.size.unit) return {unit: m.size.unit, min: num(m.size.min), max: num(m.size.max)};
+  const x = String(m.name || '').match(/(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(amp|amps|a\b|kva|watt|w\b)/i);
+  if (!x || !(Number(x[2]) > Number(x[1]))) return null;
+  return {unit: /^k/i.test(x[3]) ? 'kVA' : /^w/i.test(x[3]) ? 'Watt' : 'Amp', min: Number(x[1]), max: Number(x[2])};
+};
 export const byModel = (a, b) => {
   const oa = a.order ?? null, ob = b.order ?? null;
   if (oa !== null || ob !== null) { if (oa === null) return 1; if (ob === null) return -1; if (oa !== ob) return oa - ob; }

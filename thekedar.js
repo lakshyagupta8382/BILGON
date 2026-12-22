@@ -1,5 +1,5 @@
 // BILGON — Thekedar: owner kaam assign karta hai → thekedar ke app mein dikhta hai → thekedar roz apna kiya hua kaam khud likhta hai (th_work) aur "poora" batata hai
-import { CONFIG, F, db, $, esc, num, fmt, today, byName, byModel, alive, rs, r2, docs, toast, fail, S, isOwner, staff, openModal, val, trash, myEmail, toEmail, daysBetween, monthLabel } from './core.js';
+import { CONFIG, F, db, $, esc, num, fmt, today, byName, byModel, sizeOf, alive, rs, r2, docs, toast, fail, S, isOwner, staff, openModal, val, trash, myEmail, toEmail, daysBetween, monthLabel } from './core.js';
 
 const TK = {}; window.TK = TK;
 const DEF_KAAM = ['Winding', 'Assembly', 'Wiring', 'Fitting', 'Testing', 'Painting', 'Packing'];
@@ -190,9 +190,9 @@ TK.logModal = (id, jobId) => {
       const jid = val(f, 'jid'), job = jid ? st.jobs.find(j => j.id === jid) : null;
       const kaam = '', mid = job ? (job.modelId || '') : val(f, 'mid'), pm = st.models.find(m => m.id === mid), prod = pm?.name || '';
       if (!job && !prod) return 'Kaunsa product banaya, chuno.';
-      const size = !job && pm?.size ? num(val(f, 'size')) : null;
-      if (!job && pm?.size && !(size >= pm.size.min && size <= pm.size.max)) return 'Size chuno (' + pm.size.unit + ').';
-      const title = (job ? job.title : prod + (size !== null ? ' — ' + fmt(size) + ' ' + pm.size.unit : '')).slice(0, 80), qty = Math.floor(num(val(f, 'qty'))), date = val(f, 'date');
+      const psz = job ? null : sizeOf(pm), size = psz ? num(val(f, 'size')) : null;
+      if (psz && !(size >= psz.min && size <= psz.max)) return 'Size chuno (' + psz.unit + ').';
+      const title = (job ? job.title : prod + (psz ? ' — ' + fmt(size) + ' ' + psz.unit : '')).slice(0, 80), qty = Math.floor(num(val(f, 'qty'))), date = val(f, 'date');
       if (qty <= 0) return 'Kitne pieces bane, likho.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) return 'Date sahi daalo (aage ki date nahi).';
       const data = {thekedarId: tid, loginEmail: t.loginEmail || '', date, jobId: jid, modelId: mid, size, kaam, title, qty, note: val(f, 'note').trim().slice(0, 120), by: w ? w.by : (isTh ? 'thekedar' : 'owner'), at: F.serverTimestamp(), deleted: false};
@@ -207,13 +207,13 @@ TK.logModal = (id, jobId) => {
 const SZ = {stack: []};
 TK.szInit = () => {
   const box = $('#wSize'), mid = $('#wProd')?.value, m = st.models.find(x => x.id === mid), v = $('#wSizeV');
-  if (!box) return; if (!m?.size || $('#wJob')?.value) { box.innerHTML = ''; if (v && !m?.size) v.value = ''; return; }
-  SZ.m = m; SZ.stack = [[num(m.size.min), num(m.size.max)]];
-  if (v.value !== '' && !(num(v.value) >= m.size.min && num(v.value) <= m.size.max)) v.value = '';
+  if (!box) return; const sz = sizeOf(m); if (!sz || $('#wJob')?.value) { box.innerHTML = ''; if (v && !sz) v.value = ''; return; }
+  SZ.m = m; SZ.sz = sz; SZ.stack = [[sz.min, sz.max]];
+  if (v.value !== '' && !(num(v.value) >= sz.min && num(v.value) <= sz.max)) v.value = '';
   TK.szDraw();
 };
 TK.szDraw = () => {
-  const box = $('#wSize'), v = $('#wSizeV'), u = esc(SZ.m.size.unit); if (!box) return;
+  const box = $('#wSize'), v = $('#wSizeV'), u = esc(SZ.sz.unit); if (!box) return;
   if (v.value !== '') { box.innerHTML = `<div class="szsel">Size: <b>${fmt(num(v.value))} ${u}</b> <button type="button" class="sm" onclick="TK.szReset()">Badlo</button></div>`; return; }
   const [lo, hi] = SZ.stack[SZ.stack.length - 1], span = hi - lo + 1, step = span > 100 ? 50 : span > 20 ? 10 : 1, btns = [];
   if (step === 1) for (let n = lo; n <= hi; n++) btns.push(`<button type="button" class="szb n" onclick="TK.szPick(${n})">${n}</button>`);

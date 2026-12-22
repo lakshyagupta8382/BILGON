@@ -1,5 +1,5 @@
 // BILGON — Inventory: raw material stock, models (BOM + ready stock + kitne bana sakte), orders estimate, history
-import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash } from './core.js';
+import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, sizeOf, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash } from './core.js';
 
 const I = {}; window.I = I;
 const st = {items: [], models: [], orders: [], txns: [], q: '', iq: ''};
@@ -223,7 +223,7 @@ function renderModels(){
   <div class="bar"><h2>Stabilizer Models</h2>${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</div>
   <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
   <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
-    <div class="l2"><span>${m.size ? `<span class="pill p-info">${fmt(m.size.min)}–${fmt(m.size.max)} ${esc(m.size.unit)}</span> ` : ''}${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
+    <div class="l2"><span>${sizeOf(m) ? `<span class="pill p-info">${fmt(sizeOf(m).min)}–${fmt(sizeOf(m).max)} ${esc(sizeOf(m).unit)}</span> ` : ''}${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
     ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${fmt(b.qty)} ${esc(it?.unit || '')}`; }).join(' · ')}</div>` : ''}
     <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button>
       ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
@@ -241,7 +241,7 @@ I.modelModal = id => {
       ${m ? '' : '<label>Abhi kitne ready pieces hain<input name="stock" type="number" step="1" min="0" value="0"></label>'}
       <div class="box" style="margin:8px 0;padding:10px"><b>Size wala product? (jaise Dimmer 1–300 Amp)</b>
         <p class="small muted" style="margin:4px 0 6px">Bharoge toh thekedar entry mein pehle range, phir chhoti range, phir exact size chunega (1–300 → 1–50 → 1–10 → 6 Amp).</p>
-        <div class="two"><label>Unit<input name="su" list="sunits" value="${esc(m?.size?.unit || '')}" placeholder="Amp / kVA (khaali = size nahi)"></label><div class="two"><label>Se<input name="smin" type="number" min="0" step="any" value="${m?.size ? m.size.min : ''}" placeholder="1"></label><label>Tak<input name="smax" type="number" min="0" step="any" value="${m?.size ? m.size.max : ''}" placeholder="300"></label></div></div>
+        <div class="two"><label>Unit<input name="su" list="sunits" value="${esc(sizeOf(m)?.unit || '')}" placeholder="Amp / kVA (khaali = size nahi)"></label><div class="two"><label>Se<input name="smin" type="number" min="0" step="any" value="${sizeOf(m) ? sizeOf(m).min : ''}" placeholder="1"></label><label>Tak<input name="smax" type="number" min="0" step="any" value="${sizeOf(m) ? sizeOf(m).max : ''}" placeholder="300"></label></div></div>
         <datalist id="sunits"><option value="Amp"><option value="kVA"><option value="Watt"></datalist></div>
       <b>BOM — 1 piece mein kitna material</b>
       ${st.items.length ? `<div id="bomRows" style="margin-top:6px">${m && m.bom.length ? m.bom.map(b => bomRow(b.itemId, b.qty)).join('') : bomRow()}</div><button type="button" class="sm" onclick="I.addBom()">+ Material</button>`
@@ -254,7 +254,7 @@ I.modelModal = id => {
       const bom = Object.keys(merged).map(k => ({itemId: k, qty: merged[k]}));
       const su = val(f, 'su').trim().slice(0, 10), smin = num(val(f, 'smin')), smax = num(val(f, 'smax'));
       if (su && !(smax > smin && smin >= 0)) return 'Size ka "Se" aur "Tak" sahi daalo (jaise 1 se 300).';
-      const size = su ? {unit: su, min: smin, max: smax} : null;
+      const size = su ? {unit: su, min: smin, max: smax} : false;   // khaali = size band (naam se bhi nahi)
       if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom, size}); toast('✓ Saved'); return; }
       const stock = Math.max(0, Math.round(num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'models')), b = F.writeBatch(db);
       b.set(ref, {name, bom, size, stock, active: true, deleted: false});

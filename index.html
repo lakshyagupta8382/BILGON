@@ -13,7 +13,8 @@
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   body{margin:0;font:15px/1.45 system-ui,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink)}
   header{background:var(--navy);color:#fff;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:6}
-  .brand{margin-right:auto;font-weight:800;letter-spacing:2px;font-size:18px}
+  .brand{margin-right:auto;font-weight:800;letter-spacing:2px;font-size:18px;display:flex;align-items:center}
+  .brand img{height:24px;width:auto;display:block}
   .brand i{font-style:normal;color:var(--gold)}
   header button{background:#1e2f57;color:#fff;border:0}
   #who{font-size:12px;background:var(--gold);color:#1d2330;font-weight:700;padding:2px 9px;border-radius:99px}
@@ -114,9 +115,12 @@
   /* login + modal */
   #login{min-height:100vh;display:none;align-items:center;justify-content:center;padding:20px;background:linear-gradient(160deg,#0b1b3a,#1f4fd6)}
   #login .card{background:#fff;border-radius:18px;padding:28px;width:min(380px,100%);text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.25)}
-  #login .logo{font-size:30px;font-weight:900;letter-spacing:4px;color:var(--navy)} #login .logo i{font-style:normal;color:var(--gold)}
+  #login .logo{font-size:30px;font-weight:900;letter-spacing:4px;color:var(--navy)} #login .logo img{width:230px;max-width:80%;display:block;margin:0 auto 4px} #login .logo i{font-style:normal;color:var(--gold)}
   #login label{text-align:left}
-  #splash{min-height:100vh;display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:800;letter-spacing:3px}
+  #splash{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#18191c;transition:opacity .45s}
+  #splash img{width:100%;height:auto;max-height:100%;object-fit:contain;animation:cvIn .6s ease-out;-webkit-mask-image:linear-gradient(transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(transparent,#000 8%,#000 92%,transparent)}
+  #splash.hide{opacity:0;pointer-events:none}
+  @keyframes cvIn{from{opacity:0;transform:scale(1.03)}to{opacity:1;transform:none}}
   dialog{border:0;border-radius:14px;padding:0;width:min(480px,94vw)}
   dialog form{padding:16px} dialog h3{margin:0 0 12px}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -136,13 +140,14 @@
   .cer .cen{flex:1;min-width:120px;margin:0;padding:7px 8px}.cer .cer-r{width:78px;margin:0;padding:7px 6px}
   .cer .sm{padding:5px 8px}.cerng{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:8px;margin:4px 0}
   .cerng .rr{display:flex;gap:6px;margin-top:6px}.cerng .rr input{margin:0}
+  .ledger>div{display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px dashed var(--line)}.ledger>div.tot{border-bottom:0;border-top:2px solid var(--line);font-size:17px;margin-top:2px}
 </style>
 </head>
 <body>
-<div id="splash">BILGON</div>
+<div id="splash"><img src="cover.jpg" alt="BILGON"></div>
 
 <div id="login"><div class="card">
-  <div class="logo">BIL<i>GON</i></div>
+  <div class="logo"><img src="logo-dark.png" alt="BILGON"></div>
   <p class="muted small">Inventory · Suppliers · Thekedar</p>
   <label>Mobile number / ID<input id="lnum" type="text" placeholder="98XXXXXXXX" autocomplete="username" autocapitalize="off"></label>
   <label>Password<input id="lpw" type="password" autocomplete="current-password"></label>
@@ -152,7 +157,7 @@
 </div></div>
 
 <div id="app" style="display:none">
-  <header><span class="brand">BIL<i>GON</i></span><span id="who"></span><button class="sm langBtn"></button><button class="sm" id="logoutBtn">Logout</button></header>
+  <header><span class="brand"><img src="wordmark-white.png" alt="BILGON"></span><span id="who"></span><button class="sm langBtn"></button><button class="sm" id="logoutBtn">Logout</button></header>
   <nav id="secs"></nav>
   <nav id="tabs"></nav>
   <main id="view"></main>

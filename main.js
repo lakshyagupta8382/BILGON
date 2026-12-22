@@ -39,8 +39,11 @@ $('#loginBtn').onclick = async () => {
 $('#lpw').addEventListener('keydown', e => { if (e.key === 'Enter') $('#loginBtn').click(); });
 $('#logoutBtn').onclick = () => { stopWatch(); signOut(auth); };
 
+// Cover poster: kam se kam 1.5 sec, phir dheere se gayab
+const T0 = Date.now();
+function hideSplash(){ const sp = $('#splash'); if (!sp || sp.classList.contains('hide')) return; setTimeout(() => { sp.classList.add('hide'); setTimeout(() => sp.remove(), 500); }, Math.max(0, 1500 - (Date.now() - T0))); }
 onAuthStateChanged(auth, async user => {
-  $('#splash').style.display = 'none'; stopWatch();
+  hideSplash(); stopWatch();
   if (!user) { $('#app').style.display = 'none'; $('#login').style.display = 'flex'; return; }
   $('#login').style.display = 'none'; $('#app').style.display = 'block'; $('#secs').innerHTML = ''; $('#tabs').innerHTML = ''; $('#who').textContent = ''; loading();
   let role = '';

@@ -3,12 +3,12 @@ import { CONFIG, F, db, $, esc, num, fmt, today, byName, byModel, sizeOf, alive,
 
 const TK = {}; window.TK = TK;
 const DEF_KAAM = ['Winding', 'Assembly', 'Wiring', 'Fitting', 'Testing', 'Painting', 'Packing'];
-const st = {theks: [], jobs: [], models: [], work: [], kaam: DEF_KAAM, me: null, filter: 'open', wTh: '', wMonth: today().slice(0, 7)};
+const st = {theks: [], jobs: [], models: [], work: [], pays: [], opening: {}, kaam: DEF_KAAM, me: null, filter: 'open', wTh: '', wMonth: today().slice(0, 7)};
 const thek = id => st.theks.find(t => t.id === id) || {name: '(thekedar hata diya)'};
 const mine = col => F.query(F.collection(db, col), F.where('loginEmail', '==', myEmail()), F.where('deleted', '==', false));
 
 function watch(after){
-  const need = staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'o'];
+  const need = isOwner() ? ['t', 'j', 'm', 'w', 'o', 'p'] : staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'o'];
   const got = {}; const done = k => { got[k] = 1; if (need.every(x => got[x])) after(); };
   F.getDoc(F.doc(db, 'meta', 'th_options')).then(d => { const k = d.exists() && d.data().kaam; if (Array.isArray(k) && k.length) st.kaam = k; done('o'); }).catch(() => done('o'));
   const on = (q, set, k) => S.unsubs.push(F.onSnapshot(q, s => { set(docs(s).filter(alive)); done(k); }, fail));
@@ -19,6 +19,7 @@ function watch(after){
     // sirf pichhle ~4 mahine (ya chuna hua mahina) — purani entries roz download na hon, Firebase ki free limit bachi rahe
     const back = new Date(); back.setDate(back.getDate() - 120); const from = [back.toISOString().slice(0, 10), (st.wMonth || '9') + '-01'].sort()[0];
     on(F.query(F.collection(db, 'th_work'), F.where('date', '>=', from)), v => st.work = v, 'w');
+    if (isOwner()) on(F.collection(db, 'th_payments'), v => { st.pays = v; st.opening = {}; }, 'p');   // advance / payment — sirf owner
   } else { on(mine('th_jobs'), v => st.jobs = v, 'j'); on(mine('th_work'), v => st.work = v, 'w'); }
 }
 export async function thekedarMe(){
@@ -278,6 +279,66 @@ TK.delWork = async id => { const w = st.work.find(x => x.id === id); try { await
 
 /* ================= ROZ KA KAAM — owner / head report ================= */
 TK.wf = (k, v) => { st[k] = v; if (k === 'wMonth') window.BILGON.reload(); else renderWork(); };
+/* ================= ADVANCE / PAYMENT (sirf owner) =================
+   Kamai (pieces × rate) − Advance − Payment = Dena baaki. Ek thekedar chuno toh pichhle mahino ka baaki bhi judta hai. */
+const PTYPE = {Advance: 'Advance', Payment: 'Payment', Cut: 'Katauti'};
+const paysIn = (tid, ym) => st.pays.filter(p => p.thekedarId === tid && String(p.date).startsWith(ym));
+async function loadOpening(tid, ym){
+  const key = tid + '|' + ym; if (key in st.opening) return; st.opening[key] = null;
+  try {
+    const s = await F.getDocs(F.query(F.collection(db, 'th_work'), F.where('thekedarId', '==', tid)));
+    const before = docs(s).filter(alive).filter(w => String(w.date) < ym + '-01');
+    const e = before.reduce((a, w) => a + (earn(w) || 0), 0), p = st.pays.filter(x => x.thekedarId === tid && String(x.date) < ym + '-01').reduce((a, x) => a + num(x.amount), 0);
+    st.opening[key] = r2(e - p);
+  } catch (e) { st.opening[key] = undefined; }
+  renderWork();
+}
+function moneyBox(ym, list){
+  const tids = st.wTh ? [st.wTh] : [...new Set([...list.map(w => w.thekedarId), ...st.pays.filter(p => String(p.date).startsWith(ym)).map(p => p.thekedarId)])].sort((a, b) => String(thek(a).name).localeCompare(thek(b).name));
+  const row = tid => { const k = r2(list.filter(w => w.thekedarId === tid).reduce((a, w) => a + (earn(w) || 0), 0)), ps = paysIn(tid, ym);
+    const adv = ps.filter(p => p.type === 'Advance').reduce((a, p) => a + num(p.amount), 0), pay = ps.filter(p => p.type !== 'Advance').reduce((a, p) => a + num(p.amount), 0);
+    return {k, adv, pay, bal: r2(k - adv - pay), ps}; };
+  const head = `<div class="bar" style="margin:0 0 8px"><h3 style="margin:0">💰 Paisa — ${esc(monthLabel(ym))}</h3><button class="primary sm" onclick="TK.payModal()">+ Advance / Payment</button></div>`;
+  if (!st.wTh) {
+    if (!tids.length) return `<div class="box">${head}<div class="empty small">Is mahine na kamai, na advance.</div></div>`;
+    const rows = tids.map(tid => [tid, row(tid)]);
+    return `<div class="box">${head}<table><tr><th>Thekedar</th><th class="num">Kamai</th><th class="num">Advance</th><th class="num">Payment</th><th class="num">Baaki</th></tr>
+      ${rows.map(([tid, r]) => `<tr><td><a href="#" onclick="TK.wf('wTh','${tid}');return false"><b>${esc(thek(tid).name)}</b></a></td><td class="num">${rs(r.k)}</td><td class="num">${r.adv ? '−' + rs(r.adv) : '—'}</td><td class="num">${r.pay ? '−' + rs(r.pay) : '—'}</td><td class="num"><b class="${r.bal < 0 ? 'bad' : 'ok'}">${rs(r.bal)}</b></td></tr>`).join('')}
+      </table><p class="small muted" style="margin-bottom:0">Sirf is mahine ka. Pichhle mahine ka baaki (jaise purana advance) dekhne ke liye thekedar ke naam pe click karo.</p></div>`;
+  }
+  const tid = st.wTh, r = row(tid), key = tid + '|' + ym, op = st.opening[key];
+  if (!(key in st.opening)) loadOpening(tid, ym);
+  const total = op === null || op === undefined ? null : r2(op + r.bal);
+  return `<div class="box">${head}
+    <div class="ledger">
+      <div><span>Pichhle mahino ka baaki</span><b class="${op < 0 ? 'bad' : ''}">${op === null ? '…' : op === undefined ? '—' : (op < 0 ? '−' + rs(-op) + ' (udhaar)' : rs(op))}</b></div>
+      <div><span>+ Is mahine ki kamai</span><b>${rs(r.k)}</b></div>
+      <div><span>− Advance diya</span><b>${r.adv ? rs(r.adv) : '—'}</b></div>
+      <div><span>− Payment diya</span><b>${r.pay ? rs(r.pay) : '—'}</b></div>
+      <div class="tot"><span>${total !== null && total < 0 ? 'Thekedar pe udhaar (advance zyada)' : 'Kul dena baaki'}</span><b class="${total !== null && total < 0 ? 'bad' : 'ok'}">${total === null ? '…' : rs(Math.abs(total))}</b></div>
+    </div>
+    ${r.ps.length ? `<div class="elist" style="margin-top:8px">${r.ps.sort((a, b) => String(b.date).localeCompare(a.date)).map(p => `<div class="ei"><div class="l1"><b>${p.type === 'Advance' ? '🟠 Advance' : '🟢 Payment'} · ${esc(p.date)}</b><b>${rs(p.amount)}</b></div>${p.note ? `<div class="small muted">📝 ${esc(p.note)}</div>` : ''}<div class="acts"><button class="sm" onclick="TK.payModal('${p.id}')">Edit</button><button class="sm del" onclick="TK.delPay('${p.id}')">Delete</button></div></div>`).join('')}</div>` : ''}</div>`;
+}
+TK.payModal = id => {
+  const p = id ? st.pays.find(x => x.id === id) : null;
+  if (!st.theks.length) { toast('Pehle thekedar jodo.', true); return; }
+  const tid0 = p?.thekedarId || st.wTh || st.theks[0].id;
+  openModal({title: p ? 'Edit — ' + (p.type === 'Advance' ? 'Advance' : 'Payment') : '💰 Advance / Payment diya',
+    body: `<label>Thekedar<select name="tid">${st.theks.map(t => `<option value="${t.id}" ${t.id === tid0 ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+      <label>Kya diya<select name="type"><option value="Advance" ${p?.type === 'Advance' ? 'selected' : ''}>Advance (kaam se pehle)</option><option value="Payment" ${p && p.type !== 'Advance' ? 'selected' : ''}>Payment (kaam ka paisa)</option></select></label>
+      <div class="two"><label>Rakam ₹<input name="amt" type="number" min="1" step="any" inputmode="decimal" required value="${p ? esc(p.amount) : ''}"></label><label>Date<input name="date" type="date" max="${today()}" value="${esc(p?.date || today())}" required></label></div>
+      <label>Note (optional)<input name="note" value="${esc(p?.note)}" placeholder="e.g. cash / UPI / Diwali advance"></label>`,
+    onSubmit: async f => {
+      const amount = r2(num(val(f, 'amt'))), date = val(f, 'date');
+      if (amount <= 0) return 'Rakam daalo.';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) return 'Date sahi daalo.';
+      const data = {thekedarId: val(f, 'tid'), type: val(f, 'type'), amount, date, note: val(f, 'note').trim().slice(0, 120), at: F.serverTimestamp(), deleted: false};
+      if (p) await F.setDoc(F.doc(db, 'th_payments', p.id), data); else await F.setDoc(F.doc(F.collection(db, 'th_payments')), data);
+      st.opening = {}; toast('✓ Saved');
+    }});
+};
+TK.delPay = async id => { const p = st.pays.find(x => x.id === id); try { await trash('th_payments', id, (p.type === 'Advance' ? 'Advance ' : 'Payment ') + rs(p.amount)); st.opening = {}; } catch (e) { toast(e.message, true); } };
+
 function renderWork(){
   if (S.tab !== 'th:work') return;
   const ym = st.wMonth || today().slice(0, 7);
@@ -303,6 +364,7 @@ function renderWork(){
       return ps.map(([p, x], i) => `<tr><td>${i ? '' : '<b>' + esc(thek(tid).name) + '</b>'}</td><td>${esc(p)}</td><td class="num">${fmt(x.q)}</td>${own ? `<td class="num">${x.rates.size ? [...x.rates].map(r => rs(r)).join(' / ') : '<span class="bad small">rate nahi</span>'}</td><td class="num">${x.e ? rs(r2(x.e)) : '—'}</td>` : ''}</tr>`).join('')
         + `<tr class="tot"><td></td><td><b>Kul — ${esc(thek(tid).name)}</b></td><td class="num"><b>${fmt(tq)}</b></td>${own ? `<td></td><td class="num"><b class="ok">${rs(te)}</b>${miss ? '<div class="small bad">kuch ka rate nahi</div>' : ''}</td>` : ''}</tr>`; }).join('')}</table>
     ${own ? '<p class="small muted" style="margin-bottom:0">Rate: Thekedar tab → thekedar ke card pe 🛠 Products → ₹ / piece. "rate nahi" wale ka rate daalo, kamai apne aap jud jayegi.</p>' : ''}</div>` : ''}
+  ${own ? moneyBox(ym, list) : ''}
   <div class="box"><h3>Entries</h3>${list.length ? `<div class="elist">${list.map(w => workRow(w, true)).join('')}</div>` : '<div class="empty">Is mahine koi entry nahi.</div>'}</div>`;
 }
 TK.finish = id => {

@@ -15,7 +15,8 @@ const KINDS = [
   {col: 'sp_products', label: '🚚 Supplier products', line: x => [x.name, x.unit]},
   {col: 'thekedars', label: '👷 Thekedar', line: x => [x.name, x.kaam || '']},
   {col: 'th_jobs', label: '👷 Thekedar ka kaam', line: x => ['#' + x.no + ' ' + x.title, fmt(x.qty || 0) + ' pcs · ' + (x.dueDate || '')]},
-  {col: 'th_work', label: '👷 Roz ka kaam (entries)', line: x => [x.title, fmt(x.qty || 0) + ' pcs · ' + (x.date || '')]}
+  {col: 'th_work', label: '👷 Roz ka kaam (entries)', line: x => [x.title, fmt(x.qty || 0) + ' pcs · ' + (x.date || '')]},
+  {col: 'th_payments', label: '👷 Thekedar advance / payment', line: x => [(x.type || 'Payment') + ' ' + rs(x.amount || 0), x.date || '']}
 ];
 let found = [];
 const when = x => x.deletedAt?.toDate ? x.deletedAt.toDate().toLocaleString('en-IN', {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';

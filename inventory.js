@@ -223,7 +223,7 @@ function renderModels(){
   <div class="bar"><h2>Stabilizer Models</h2>${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</div>
   <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
   <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
-    <div class="l2"><span>${sizeOf(m) ? `<span class="pill p-info">${fmt(sizeOf(m).min)}–${fmt(sizeOf(m).max)} ${esc(sizeOf(m).unit)}</span> ` : ''}${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
+    <div class="l2"><span>${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
     ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${fmt(b.qty)} ${esc(it?.unit || '')}`; }).join(' · ')}</div>` : ''}
     <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button>
       ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
@@ -237,12 +237,8 @@ I.addBom = () => $('#bomRows').insertAdjacentHTML('beforeend', bomRow());
 I.modelModal = id => {
   const m = id ? model(id) : null;
   openModal({title: m ? 'Edit — ' + m.name : 'Naya stabilizer model',
-    body: `<label>Model ka naam<input name="nm" required value="${esc(m?.name)}" placeholder="e.g. 5 kVA Mainline / 1-300 Amp Dimmer" oninput="I.guessSize(this)"></label>
+    body: `<label>Model ka naam<input name="nm" required value="${esc(m?.name)}" placeholder="e.g. 5 kVA Mainline / 1-300 Amp Dimmer"></label>
       ${m ? '' : '<label>Abhi kitne ready pieces hain<input name="stock" type="number" step="1" min="0" value="0"></label>'}
-      <div class="box" style="margin:8px 0;padding:10px"><b>Size wala product? (jaise Dimmer 1–300 Amp)</b>
-        <p class="small muted" style="margin:4px 0 6px">Bharoge toh thekedar entry mein pehle range, phir chhoti range, phir exact size chunega (1–300 → 1–50 → 1–10 → 6 Amp).</p>
-        <div class="two"><label>Unit<input name="su" list="sunits" value="${esc(sizeOf(m)?.unit || '')}" placeholder="Amp / kVA (khaali = size nahi)"></label><div class="two"><label>Se<input name="smin" type="number" min="0" step="any" value="${sizeOf(m) ? sizeOf(m).min : ''}" placeholder="1"></label><label>Tak<input name="smax" type="number" min="0" step="any" value="${sizeOf(m) ? sizeOf(m).max : ''}" placeholder="300"></label></div></div>
-        <datalist id="sunits"><option value="Amp"><option value="kVA"><option value="Watt"></datalist></div>
       <b>BOM — 1 piece mein kitna material</b>
       ${st.items.length ? `<div id="bomRows" style="margin-top:6px">${m && m.bom.length ? m.bom.map(b => bomRow(b.itemId, b.qty)).join('') : bomRow()}</div><button type="button" class="sm" onclick="I.addBom()">+ Material</button>`
         : '<p class="small muted">Pehle Stock tab mein raw material daalo, phir BOM ban payega. Model abhi bhi save ho jayega.</p>'}`,
@@ -252,20 +248,12 @@ I.modelModal = id => {
       const merged = {};
       f.querySelectorAll('.bomrow').forEach(r => { const q = num(r.querySelector('.bq').value), iid = r.querySelector('.bi').value; if (q > 0 && iid) merged[iid] = r3((merged[iid] || 0) + q); });
       const bom = Object.keys(merged).map(k => ({itemId: k, qty: merged[k]}));
-      const su = val(f, 'su').trim().slice(0, 10), smin = num(val(f, 'smin')), smax = num(val(f, 'smax'));
-      if (su && !(smax > smin && smin >= 0)) return 'Size ka "Se" aur "Tak" sahi daalo (jaise 1 se 300).';
-      const size = su ? {unit: su, min: smin, max: smax} : false;   // khaali = size band (naam se bhi nahi)
-      if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom, size}); toast('✓ Saved'); return; }
+      if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom}); toast('✓ Saved'); return; }
       const stock = Math.max(0, Math.round(num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'models')), b = F.writeBatch(db);
-      b.set(ref, {name, bom, size, stock, active: true, deleted: false});
+      b.set(ref, {name, bom, stock, active: true, deleted: false});
       if (stock) addTxn(b, {modelId: ref.id, name, unit: 'pcs', qty: stock, type: 'OPENING', date: today(), note: 'Starting ready stock'});
       await b.commit(); toast('✓ Saved');
     }});
-};
-I.guessSize = el => {   // "1-300 Amp Dimmer" likha toh size apne aap bhar do
-  const m = el.value.match(/(\d+(?:\.\d+)?)\s*[-–to]+\s*(\d+(?:\.\d+)?)\s*(amp|a\b|kva|watt|w\b)/i), f = el.form; if (!m || !f) return;
-  const u = /^k/i.test(m[3]) ? 'kVA' : /^w/i.test(m[3]) ? 'Watt' : 'Amp';
-  if (!f.su.value) f.su.value = u; if (!f.smin.value) f.smin.value = m[1]; if (!f.smax.value) f.smax.value = m[2];
 };
 I.produce = id => {
   const m = model(id); if (!m.bom.length) { toast('Pehle is model ka BOM daalo (Edit / BOM).', true); return; }

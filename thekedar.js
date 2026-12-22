@@ -8,7 +8,7 @@ const thek = id => st.theks.find(t => t.id === id) || {name: '(thekedar hata diy
 const mine = col => F.query(F.collection(db, col), F.where('loginEmail', '==', myEmail()), F.where('deleted', '==', false));
 
 function watch(after){
-  const need = staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'm', 'o'];
+  const need = staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'o'];
   const got = {}; const done = k => { got[k] = 1; if (need.every(x => got[x])) after(); };
   F.getDoc(F.doc(db, 'meta', 'th_options')).then(d => { const k = d.exists() && d.data().kaam; if (Array.isArray(k) && k.length) st.kaam = k; done('o'); }).catch(() => done('o'));
   const on = (q, set, k) => S.unsubs.push(F.onSnapshot(q, s => { set(docs(s).filter(alive)); done(k); }, fail));
@@ -19,25 +19,33 @@ function watch(after){
     // sirf pichhle ~4 mahine (ya chuna hua mahina) — purani entries roz download na hon, Firebase ki free limit bachi rahe
     const back = new Date(); back.setDate(back.getDate() - 120); const from = [back.toISOString().slice(0, 10), (st.wMonth || '9') + '-01'].sort()[0];
     on(F.query(F.collection(db, 'th_work'), F.where('date', '>=', from)), v => st.work = v, 'w');
-  } else { on(mine('th_jobs'), v => st.jobs = v, 'j'); on(mine('th_work'), v => st.work = v, 'w'); on(F.collection(db, 'models'), v => st.models = v.sort(byModel), 'm'); }
+  } else { on(mine('th_jobs'), v => st.jobs = v, 'j'); on(mine('th_work'), v => st.work = v, 'w'); }
 }
 export async function thekedarMe(){
   const d = await F.getDoc(F.doc(db, 'th_logins', myEmail()));
   if (!d.exists()) return null;
-  st.me = {id: d.data().thekedarId, name: d.data().name || 'Thekedar', products: d.data().products || []}; return st.me;
+  st.me = {id: d.data().thekedarId, name: d.data().name || 'Thekedar', catalog: d.data().catalog || []}; return st.me;
 }
 
 const pill = j => j.status === 'Done' ? '<span class="pill p-ok">✓ Poora</span>'
   : j.dueDate && j.dueDate < today() ? `<span class="pill p-bad">Late ${daysBetween(j.dueDate, today())} din</span>` : '<span class="pill p-info">Chal raha</span>';
-/* ---- per piece rate: owner har thekedar ke har product ka rate rakhta hai; rate badla toh purani entries purane rate pe hi ---- */
-const rateOf = (tid, mid, date) => {
-  const h = ((thek(tid).rateHist || {})[mid] || []).slice().sort((a, b) => a.from.localeCompare(b.from));
-  if (!h.length) return null;
-  let r = h[0].rate; h.forEach(x => { if (x.from <= date) r = x.rate; }); return num(r);
-};
-const curRate = (t, mid) => { const h = ((t.rateHist || {})[mid] || []).slice().sort((a, b) => a.from.localeCompare(b.from)); return h.length ? num(h[h.length - 1].rate) : null; };
+/* ---- thekedar ke apne products: ped (tree) — Product › Range › Size. Har level pe owner order set karta hai ---- */
+const nid = () => Math.random().toString(36).slice(2, 9);
+const walk = (nodes, fn, path = []) => (nodes || []).forEach(n => { fn(n, path); walk(n.children, fn, [...path, n]); });
+const pathTo = (nodes, id) => { let r = null; walk(nodes, (n, p) => { if (n.id === id) r = [...p, n]; }); return r; };
+const countLeaves = nodes => { let c = 0; walk(nodes, n => { if (!(n.children || []).length) c++; }); return c; };
+const catOf = tid => (S.role === 'thekedar' ? st.me?.catalog : thek(tid).catalog) || [];
+/* ---- per piece rate: kisi bhi level pe (jaise "1-50 Amp" pe ₹12 = uske andar sab sizes ₹12); neeche wala rate upar wale se zyada pakka.
+   Rate badla toh aaj se naya; purani entries purane rate pe ---- */
+const rateAt = (h, date) => { h = (h || []).slice().sort((a, b) => a.from.localeCompare(b.from)); if (!h.length) return null; let r = h[0].rate; h.forEach(x => { if (x.from <= date) r = x.rate; }); return r === null || r === undefined ? null : num(r); };
+const curRate = (t, key) => { const h = ((t.rateHist || {})[key] || []).slice().sort((a, b) => a.from.localeCompare(b.from)); return h.length && h[h.length - 1].rate !== null ? num(h[h.length - 1].rate) : null; };
 const wMid = w => w.modelId || (w.jobId ? (st.jobs.find(j => j.id === w.jobId) || {}).modelId : '') || '';
-const earn = w => { const r = rateOf(w.thekedarId, wMid(w), w.date); return r === null ? null : r2(r * num(w.qty)); };
+const earn = w => {
+  const t = thek(w.thekedarId), rh = t.rateHist || {};
+  for (const k of [...(w.path || [])].reverse()) { const r = rateAt(rh[k], w.date); if (r !== null) return r2(r * num(w.qty)); }
+  const r = rateAt(rh[wMid(w)], w.date); return r === null ? null : r2(r * num(w.qty));   // purani entries (model wala rate)
+};
+const rateOf = w => { const e = earn(w); return e === null ? null : r2(e / (num(w.qty) || 1)); };
 const logged = jid => st.work.filter(w => w.jobId === jid).reduce((a, w) => a + num(w.qty), 0);
 const doneOf = j => Math.max(num(j.done), logged(j.id));
 function card(j){
@@ -96,8 +104,8 @@ function renderTheks(){
   <div class="box">${st.theks.length ? `<div class="elist">${st.theks.map(t => { const js = st.jobs.filter(j => j.thekedarId === t.id && j.status === 'Open'), late = js.filter(j => j.dueDate && j.dueDate < today()).length;
     return `<div class="ei"><div class="l1"><b>${esc(t.name)}</b><span>${js.length} kaam chal rahe${late ? ` · <span class="bad">${late} late</span>` : ''}</span></div>
     <div class="l2"><span>${esc(t.kaam || '')}${t.phone ? ' · 📞 ' + esc(t.phone) : ''}</span><span>${t.loginEmail ? 'Login ✓' : 'Login nahi'}</span></div>
-    ${(t.products || []).length ? `<div class="small muted">🛠 ${t.products.map(id => { const r = curRate(t, id); return esc(st.models.find(m => m.id === id)?.name || '(hata diya)') + (r === null ? '' : ' <b>' + rs(r) + '/pc</b>'); }).join(' · ')}</div>` : ''}
-    <div class="acts"><button class="sm" onclick="TK.thModal('${t.id}')">Edit</button><button class="sm del" onclick="TK.delTh('${t.id}')">Delete</button></div></div>`; }).join('')}</div>`
+    <div class="small muted">🛠 ${(t.catalog || []).length ? (t.catalog || []).map(n => esc(n.name)).join(' · ') : 'Abhi koi product nahi'}</div>
+    <div class="acts"><button class="sm primary" onclick="TK.catModal('${t.id}')">🛠 Products${(t.catalog || []).length ? ' (' + countLeaves(t.catalog) + ')' : ''}</button><button class="sm" onclick="TK.thModal('${t.id}')">Edit</button><button class="sm del" onclick="TK.delTh('${t.id}')">Delete</button></div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi thekedar nahi.</div>'}</div>`;
 }
 TK.thModal = id => {
@@ -107,25 +115,16 @@ TK.thModal = id => {
       <div class="two"><label>Kaam<input name="kaam" value="${esc(t?.kaam)}" placeholder="Winding, Assembly…"></label><label>Phone<input name="ph" type="tel" value="${esc(t?.phone)}"></label></div>
       <label>Login ID (app ke liye)<input name="lid" value="${esc(String(t?.loginEmail || '').replace('@' + CONFIG.emailDomain, ''))}" placeholder="e.g. raju (sirf naam, @factory.com nahi)"></label>
       <p class="small muted" style="margin-top:-6px">Pehle Firebase → Authentication mein <b>id@${CONFIG.emailDomain}</b> + password bana lo.</p>
-      <label>Ye kaunse products banata hai</label>
-      <div class="prl">${st.models.filter(m => m.active !== false || (t?.products || []).includes(m.id)).map(m => { const cr = t ? curRate(t, m.id) : null; return `<div class="prow"><label class="ck"><input type="checkbox" name="pr" value="${m.id}" ${(t?.products || []).includes(m.id) ? 'checked' : ''}> ${esc(m.name)}</label><input name="rt_${m.id}" type="number" min="0" step="any" inputmode="decimal" placeholder="₹ / piece" value="${cr === null ? '' : cr}"></div>`; }).join('') || '<span class="small muted">Pehle Inventory → Models mein product jodo.</span>'}</div>
-      <p class="small muted">Tick = thekedar ko form mein sirf yahi products dikhenge (koi tick nahi toh saare). <b>₹ / piece</b> = ek piece banane ka paisa — isse uski kamai apne aap judti hai. Rate badloge toh aaj se naya rate lagega, purani entries purane rate pe.</p>`,
+      <p class="small muted">Products aur rate: save karke thekedar ke card pe <b>🛠 Products</b> dabao.</p>`,
     onSubmit: async f => {
       const name = val(f, 'nm').trim().slice(0, 80); if (!name) return 'Naam daalo.';
       const lid = val(f, 'lid').trim(), email = lid ? toEmail(lid) : '';
       if (email && st.theks.some(x => x.id !== t?.id && x.loginEmail === email)) return 'Ye login ID kisi aur ka hai.';
       const ref = t ? F.doc(db, 'thekedars', t.id) : F.doc(F.collection(db, 'thekedars'));
-      const products = [...f.querySelectorAll('input[name=pr]:checked')].map(x => x.value);
-      const rateHist = JSON.parse(JSON.stringify(t?.rateHist || {}));
-      f.querySelectorAll('input[name^=rt_]').forEach(inp => {
-        const mid = inp.name.slice(3), v = inp.value.trim(); if (v === '') return;
-        const r = r2(Math.max(0, num(v))), h = rateHist[mid] || [], last = h.length ? h.slice().sort((a, b) => a.from.localeCompare(b.from)).pop() : null;
-        if (last && num(last.rate) === r) return;
-        h.push({from: h.length ? today() : '2000-01-01', rate: r}); rateHist[mid] = h;   // pehla rate: purani entries pe bhi lagega
-      });
-      await F.setDoc(ref, {name, kaam: val(f, 'kaam').trim(), phone: val(f, 'ph').trim(), loginEmail: email, products, rateHist, active: true, deleted: false});
+      const catalog = t?.catalog || [], rateHist = t?.rateHist || {};
+      await F.setDoc(ref, {name, kaam: val(f, 'kaam').trim(), phone: val(f, 'ph').trim(), loginEmail: email, catalog, rateHist, active: true, deleted: false});
       if (t?.loginEmail && t.loginEmail !== email) await F.deleteDoc(F.doc(db, 'th_logins', t.loginEmail));
-      if (email) await F.setDoc(F.doc(db, 'th_logins', email), {thekedarId: ref.id, name, products});
+      if (email) await F.setDoc(F.doc(db, 'th_logins', email), {thekedarId: ref.id, name, catalog});
       if (t && t.loginEmail !== email) {   // purane kaam naye login pe dikhte rahein
         const rows = [...st.jobs.filter(j => j.thekedarId === t.id).map(j => ['th_jobs', j.id]), ...st.work.filter(w => w.thekedarId === t.id).map(w => ['th_work', w.id])];
         for (let i = 0; i < rows.length; i += 400) { const b = F.writeBatch(db); rows.slice(i, i + 400).forEach(([c, id]) => b.update(F.doc(db, c, id), {loginEmail: email})); await b.commit(); }
@@ -171,60 +170,110 @@ TK.logModal = (id, jobId) => {
   const jobsFor = tid => st.jobs.filter(j => j.thekedarId === tid && (j.status === 'Open' || j.id === w?.jobId));
   const one = jobsFor(tid0).filter(j => j.status === 'Open');
   const jid0 = w ? w.jobId : (jobId || (one.length === 1 ? one[0].id : ''));   // ek hi kaam chal raha ho toh wahi chuna hua
-  const jobOpts = tid => jobsFor(tid).map(j => `<option value="${j.id}" ${j.id === jid0 ? 'selected' : ''}>#${esc(j.no)} ${esc(j.title)}</option>`).join('') + `<option value="" ${jid0 ? '' : 'selected'}>Bina assign kiya kaam (neeche product chuno)</option>`;
-  const mine = tid => { const p = isTh ? (st.me?.products || []) : (thek(tid).products || []); return p; };
-  const prodsFor = tid => { const p = mine(tid); return st.models.filter(m => (m.active !== false && (!p.length || p.includes(m.id))) || m.id === w?.modelId).sort(byModel); };
-  const mid0 = w && !w.jobId ? w.modelId : '';
-  const prodOpts = tid => { const ps = prodsFor(tid); return (ps.length === 1 ? '' : '<option value="">— Product chuno —</option>') + ps.map(m => `<option value="${m.id}" ${m.id === mid0 ? 'selected' : ''}>${esc(m.name)}</option>`).join(''); };
+  const jobOpts = tid => jobsFor(tid).map(j => `<option value="${j.id}" ${j.id === jid0 ? 'selected' : ''}>#${esc(j.no)} ${esc(j.title)}</option>`).join('') + `<option value="" ${jid0 ? '' : 'selected'}>Bina assign kiya kaam (neeche chuno)</option>`;
+  TR.tid = tid0; TR.pid = w && !w.jobId ? (w.pid || '') : ''; TR.at = [];
   openModal({title: w ? 'Edit — kiya hua kaam' : '✍ Kiya hua kaam likho',
     body: `${isTh ? '' : `<label>Thekedar<select name="tid" onchange="TK.logJobs(this.value)">${st.theks.map(t => `<option value="${t.id}" ${t.id === tid0 ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>`}
       <label>Kaunsa kaam<select name="jid" id="wJob" onchange="TK.logTitle()">${jobOpts(tid0)}</select></label>
       <div id="wTitleL">
-        <label>Kaunsa product banaya<select name="mid" id="wProd" onchange="TK.szInit()">${prodOpts(tid0)}</select></label>
-        <div id="wSize"></div><input type="hidden" name="size" id="wSizeV" value="${w?.size ?? ''}">
+        <div id="wTree"></div>
       </div>
       <div class="two"><label>Kitne pieces<input name="qty" type="number" min="1" step="1" required value="${w ? esc(w.qty) : ''}" inputmode="numeric"></label><label>Date<input name="date" type="date" max="${today()}" value="${esc(w?.date || today())}" required></label></div>
       <label>Note (optional)<input name="note" value="${esc(w?.note)}" placeholder="e.g. material kam pada"></label>`,
     onSubmit: async f => {
       const tid = isTh ? st.me?.id : val(f, 'tid'), t = isTh ? {id: tid, loginEmail: myEmail()} : thek(tid);
       const jid = val(f, 'jid'), job = jid ? st.jobs.find(j => j.id === jid) : null;
-      const kaam = '', mid = job ? (job.modelId || '') : val(f, 'mid'), pm = st.models.find(m => m.id === mid), prod = pm?.name || '';
-      if (!job && !prod) return 'Kaunsa product banaya, chuno.';
-      const psz = job ? null : sizeOf(pm), size = psz ? num(val(f, 'size')) : null;
-      if (psz && !(size >= psz.min && size <= psz.max)) return 'Size chuno (' + psz.unit + ').';
-      const title = (job ? job.title : prod + (psz ? ' — ' + fmt(size) + ' ' + psz.unit : '')).slice(0, 80), qty = Math.floor(num(val(f, 'qty'))), date = val(f, 'date');
+      const kaam = '', size = null, mid = job ? (job.modelId || '') : '';
+      const p = job ? null : pathTo(catOf(tid), TR.pid);
+      if (!job && !(p && !(p[p.length - 1].children || []).length)) return 'Kya banaya — poora chuno (aakhri option tak).';
+      const pid = p ? p[p.length - 1].id : '', path = p ? p.map(n => n.id) : [];
+      const title = (job ? job.title : (w && !w.jobId && w.pid === pid ? w.title : (p.length > 2 ? [p[0], p[p.length - 1]] : p).map(n => n.name).join(' › '))).slice(0, 80), qty = Math.floor(num(val(f, 'qty'))), date = val(f, 'date');
       if (qty <= 0) return 'Kitne pieces bane, likho.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) return 'Date sahi daalo (aage ki date nahi).';
-      const data = {thekedarId: tid, loginEmail: t.loginEmail || '', date, jobId: jid, modelId: mid, size, kaam, title, qty, note: val(f, 'note').trim().slice(0, 120), by: w ? w.by : (isTh ? 'thekedar' : 'owner'), at: F.serverTimestamp(), deleted: false};
+      const data = {thekedarId: tid, loginEmail: t.loginEmail || '', date, jobId: jid, modelId: mid, pid, path, size, kaam, title, qty, note: val(f, 'note').trim().slice(0, 120), by: w ? w.by : (isTh ? 'thekedar' : 'owner'), at: F.serverTimestamp(), deleted: false};
       if (w) await F.setDoc(F.doc(db, 'th_work', w.id), data);
       else await F.setDoc(F.doc(F.collection(db, 'th_work')), data);
       toast(isTh ? '✓ Likh diya — owner ko dikh jayega' : '✓ Saved');
     }});
   TK.logTitle();
-  TK.logJobs = tid => { $('#wJob').innerHTML = jobOpts(tid); $('#wProd').innerHTML = prodOpts(tid); $('#wSizeV').value = ''; TK.logTitle(); };
+  TK.logJobs = tid => { $('#wJob').innerHTML = jobOpts(tid); TR.tid = tid; TR.pid = ''; TR.at = []; TK.logTitle(); };
 };
-/* ---- size picker: 1–300 → 1–50 → 1–10 → 6 ---- */
-const SZ = {stack: []};
-TK.szInit = () => {
-  const box = $('#wSize'), mid = $('#wProd')?.value, m = st.models.find(x => x.id === mid), v = $('#wSizeV');
-  if (!box) return; const sz = sizeOf(m); if (!sz || $('#wJob')?.value) { box.innerHTML = ''; if (v && !sz) v.value = ''; return; }
-  SZ.m = m; SZ.sz = sz; SZ.stack = [[sz.min, sz.max]];
-  if (v.value !== '' && !(num(v.value) >= sz.min && num(v.value) <= sz.max)) v.value = '';
-  TK.szDraw();
+/* ---- product picker: thekedar level-by-level chunta hai (jaise 1-300 Amp › 1-50 Amp › 1-10 Amp › 6 Amp) ---- */
+const TR = {tid: '', pid: '', at: []};
+TK.trDraw = () => {
+  const box = $('#wTree'); if (!box) return;
+  if ($('#wJob')?.value) { box.innerHTML = ''; return; }
+  const cat = catOf(TR.tid);
+  if (!cat.length) { box.innerHTML = `<div class="empty small">${S.role === 'thekedar' ? 'Owner ne abhi aapke products nahi banaye.' : 'Is thekedar ke products nahi bane — Thekedar tab → 🛠 Products.'}</div>`; return; }
+  if (TR.pid) { const p = pathTo(cat, TR.pid); if (p) { box.innerHTML = `<div class="szsel">✓ <b>${p.map(n => esc(n.name)).join(' › ')}</b> <button type="button" class="sm" onclick="TK.trReset()">Badlo</button></div>`; return; } TR.pid = ''; }
+  const path = TR.at.map(id => pathTo(cat, id)?.pop()).filter(Boolean), kids = path.length ? (path[path.length - 1].children || []) : cat;
+  box.innerHTML = `<div class="szhd"><b>${path.length ? path.map(n => esc(n.name)).join(' › ') : 'Kya banaya?'}</b>${path.length ? ' <button type="button" class="sm" onclick="TK.trBack()">← Peeche</button>' : ''}</div>
+    <div class="szg">${kids.map(n => `<button type="button" class="szb ${(n.children || []).length ? '' : 'n'}" onclick="TK.trGo('${n.id}')">${esc(n.name)}${(n.children || []).length ? ' ›' : ''}</button>`).join('')}</div>`;
 };
-TK.szDraw = () => {
-  const box = $('#wSize'), v = $('#wSizeV'), u = esc(SZ.sz.unit); if (!box) return;
-  if (v.value !== '') { box.innerHTML = `<div class="szsel">Size: <b>${fmt(num(v.value))} ${u}</b> <button type="button" class="sm" onclick="TK.szReset()">Badlo</button></div>`; return; }
-  const [lo, hi] = SZ.stack[SZ.stack.length - 1], span = hi - lo + 1, step = span > 100 ? 50 : span > 20 ? 10 : 1, btns = [];
-  if (step === 1) for (let n = lo; n <= hi; n++) btns.push(`<button type="button" class="szb n" onclick="TK.szPick(${n})">${n}</button>`);
-  else for (let a = lo; a <= hi; a += step) { const b = Math.min(hi, a + step - 1); btns.push(`<button type="button" class="szb" onclick="TK.szIn(${a},${b})">${a}–${b}</button>`); }
-  box.innerHTML = `<div class="szhd"><b>Size chuno (${u})</b> ${SZ.stack.length > 1 ? '<button type="button" class="sm" onclick="TK.szBack()">← Peeche</button>' : ''}<span class="small muted">${lo}–${hi} ${u}</span></div><div class="szg">${btns.join('')}</div>`;
+TK.trGo = id => { const p = pathTo(catOf(TR.tid), id); if (!p) return; const n = p[p.length - 1]; if ((n.children || []).length) TR.at = p.map(x => x.id); else TR.pid = id; TK.trDraw(); };
+TK.trBack = () => { TR.at.pop(); TK.trDraw(); };
+TK.trReset = () => { const p = pathTo(catOf(TR.tid), TR.pid); TR.pid = ''; TR.at = p ? p.slice(0, -1).map(n => n.id) : []; TK.trDraw(); };
+
+/* ================= 🛠 PRODUCTS EDITOR (owner): har thekedar ka apna ped, har level pe ↑↓, rate ================= */
+const CE = {};
+const cloneTree = n => JSON.parse(JSON.stringify(n || []));
+const ceFind = id => { let r = null; const go = (arr, par) => arr.forEach((n, i) => { if (n.id === id) r = {n, arr, i, par}; go(n.children || [], n); }); go(CE.tree, null); return r; };
+TK.catModal = tid => {
+  const t = thek(tid); CE.tid = tid; CE.tree = cloneTree(t.catalog); CE.open = new Set(CE.tree.map(n => n.id)); CE.rates = {}; CE.rng = '';
+  walk(CE.tree, n => { const r = curRate(t, n.id); if (r !== null) CE.rates[n.id] = r; });
+  openModal({title: '🛠 ' + t.name + ' ke products', ok: 'Save',
+    body: `<p class="small muted" style="margin-top:0">Jo ye thekedar banata hai, wahi yahan banao. Andar options bhi bana sakte ho (jaise 1-300 Amp › 1-50 Amp › 1-10 Amp › 6 Amp). ↑ ↓ se order — thekedar ko isi order mein dikhega. <b>₹/pc</b> kisi bhi level pe daalo, andar wale sab pe lagega (andar alag rate daaloge toh wo chalega).</p>
+      <div id="catBox"></div>
+      <div class="two" style="margin-top:8px"><input id="ceNew" placeholder="Naya product, e.g. 1-300 Amp Dimmer"><button type="button" class="primary" onclick="TK.ceAdd(null)">+ Product</button></div>`,
+    onSubmit: async () => {
+      document.querySelectorAll('#catBox input[data-name]').forEach(i => { const x = ceFind(i.dataset.name); if (x) x.n.name = i.value.trim().slice(0, 50) || x.n.name; });
+      document.querySelectorAll('#catBox input[data-rate]').forEach(i => { const v = i.value.trim(); if (v === '') delete CE.rates[i.dataset.rate]; else CE.rates[i.dataset.rate] = r2(Math.max(0, num(v))); });
+      const rateHist = JSON.parse(JSON.stringify(t.rateHist || {}));
+      Object.entries(CE.rates).forEach(([k, r]) => { const h = rateHist[k] || [], last = h.length ? h.slice().sort((a, b) => a.from.localeCompare(b.from)).pop() : null;
+        if (last && num(last.rate) === r) return; h.push({from: h.length ? today() : '2000-01-01', rate: r}); rateHist[k] = h; });   // pehla rate purani entries pe bhi
+      walk(CE.tree, n => { if (!(n.id in CE.rates) && rateHist[n.id]?.length && curRate({rateHist}, n.id) !== null) { /* rate hataya: aaj se rate nahi */ rateHist[n.id].push({from: today(), rate: null}); } });
+      const catalog = CE.tree, b = F.writeBatch(db);
+      b.update(F.doc(db, 'thekedars', tid), {catalog, rateHist});
+      if (t.loginEmail) b.set(F.doc(db, 'th_logins', t.loginEmail), {thekedarId: tid, name: t.name, catalog});   // thekedar ko rate nahi, sirf list
+      await b.commit(); toast('✓ Products saved');
+    }});
+  TK.ceDraw();
 };
-TK.szIn = (a, b) => { SZ.stack.push([a, b]); TK.szDraw(); };
-TK.szBack = () => { if (SZ.stack.length > 1) SZ.stack.pop(); TK.szDraw(); };
-TK.szPick = n => { $('#wSizeV').value = n; TK.szDraw(); };
-TK.szReset = () => { $('#wSizeV').value = ''; SZ.stack = SZ.stack.slice(0, 1); TK.szDraw(); };
-TK.logTitle = () => { const j = $('#wJob'), l = $('#wTitleL'); if (j && l) l.style.display = j.value ? 'none' : ''; TK.szInit(); };
+function ceRow(n, depth){
+  const kids = n.children || [], open = CE.open.has(n.id);
+  return `<div class="cer" style="margin-left:${depth * 18}px">
+    <button type="button" class="tg" onclick="TK.ceTog('${n.id}')">${kids.length ? (open ? '▾' : '▸') : '•'}</button>
+    <input class="cen" data-name="${n.id}" value="${esc(n.name)}" onchange="TK.ceName('${n.id}',this.value)">
+    <input class="cer-r" data-rate="${n.id}" type="number" min="0" step="any" inputmode="decimal" placeholder="₹/pc" value="${CE.rates[n.id] ?? ''}" onchange="TK.ceRate('${n.id}',this.value)">
+    <button type="button" class="sm" title="Upar" onclick="TK.ceMove('${n.id}',-1)">↑</button><button type="button" class="sm" title="Neeche" onclick="TK.ceMove('${n.id}',1)">↓</button>
+    <button type="button" class="sm" title="Andar option jodo" onclick="TK.ceKid('${n.id}')">＋</button>
+    <button type="button" class="sm" title="Number range banao" onclick="TK.ceRng('${n.id}')">1-N</button>
+    <button type="button" class="sm del" title="Hatao" onclick="TK.ceDel('${n.id}')">✕</button></div>
+    ${CE.rng === n.id ? `<div class="cerng" style="margin-left:${depth * 18 + 26}px"><b class="small">Andar number range banao</b>
+      <div class="rr"><input id="rgA" type="number" placeholder="Se (1)"><input id="rgB" type="number" placeholder="Tak (300)"><input id="rgU" placeholder="Unit (Amp)" value="${esc((n.name.match(/amp|kva|watt/i) || ['Amp'])[0])}"></div>
+      <label class="ck" style="margin:6px 0"><input type="checkbox" id="rgBand" checked> Beech ki range bhi banao (50-50, phir 10-10)</label>
+      <button type="button" class="primary sm" onclick="TK.ceRngGo('${n.id}')">Banao</button> <button type="button" class="sm" onclick="TK.ceRng('')">Cancel</button></div>` : ''}
+    ${open ? kids.map(k => ceRow(k, depth + 1)).join('') : ''}`;
+}
+TK.ceDraw = () => { const b = $('#catBox'); if (b) b.innerHTML = CE.tree.length ? CE.tree.map(n => ceRow(n, 0)).join('') : '<div class="empty small">Abhi koi product nahi. Neeche naam likh ke + Product dabao.</div>'; };
+TK.ceName = (id, v) => { const x = ceFind(id); if (x) x.n.name = v.trim().slice(0, 50) || x.n.name; };
+TK.ceRate = (id, v) => { if (v.trim() === '') delete CE.rates[id]; else CE.rates[id] = r2(Math.max(0, num(v))); };
+TK.ceTog = id => { CE.open.has(id) ? CE.open.delete(id) : CE.open.add(id); TK.ceDraw(); };
+TK.ceMove = (id, d) => { const x = ceFind(id); if (!x) return; const j = x.i + d; if (j < 0 || j >= x.arr.length) return; [x.arr[x.i], x.arr[j]] = [x.arr[j], x.arr[x.i]]; TK.ceDraw(); };
+TK.ceAdd = () => { const i = $('#ceNew'), v = i.value.trim().slice(0, 50); if (!v) return; const n = {id: nid(), name: v, children: []}; CE.tree.push(n); CE.open.add(n.id); i.value = ''; TK.ceDraw(); };
+TK.ceKid = id => { const x = ceFind(id); if (!x) return; const k = {id: nid(), name: 'Naya option', children: []}; (x.n.children = x.n.children || []).push(k); CE.open.add(id); TK.ceDraw(); const i = document.querySelector(`#catBox input[data-name="${k.id}"]`); if (i) { i.focus(); i.select(); } };
+TK.ceDel = id => { const x = ceFind(id); if (!x) return; if ((x.n.children || []).length && !confirm(x.n.name + ' aur uske andar ke saare options hatayein?')) return; x.arr.splice(x.i, 1); TK.ceDraw(); };
+TK.ceRng = id => { CE.rng = id; if (id) CE.open.add(id); TK.ceDraw(); };
+TK.ceRngGo = id => {
+  const x = ceFind(id), a = Math.round(num($('#rgA').value)), b2 = Math.round(num($('#rgB').value)), u = $('#rgU').value.trim().slice(0, 10), band = $('#rgBand').checked;
+  if (!x || !(b2 >= a) || b2 - a > 2000) { toast('Se / Tak sahi daalo (max 2000 numbers).', true); return; }
+  const leaf = n => ({id: nid(), name: n + (u ? ' ' + u : ''), children: []});
+  const build = (lo, hi) => { const span = hi - lo + 1, step = !band ? 1 : span > 100 ? 50 : span > 20 ? 10 : 1;
+    if (step === 1) { const r = []; for (let n = lo; n <= hi; n++) r.push(leaf(n)); return r; }
+    const r = []; for (let q = lo; q <= hi; q += step) { const e = Math.min(hi, q + step - 1); r.push({id: nid(), name: q + '-' + e + (u ? ' ' + u : ''), children: build(q, e)}); } return r; };
+  x.n.children = [...(x.n.children || []), ...build(a, b2)]; CE.rng = ''; CE.open.add(id); TK.ceDraw();
+};
+TK.logTitle = () => { const j = $('#wJob'), l = $('#wTitleL'); if (j && l) l.style.display = j.value ? 'none' : ''; TK.trDraw(); };
 TK.delWork = async id => { const w = st.work.find(x => x.id === id); try { await trash('th_work', id, w.title + ' (' + fmt(w.qty) + ' pcs)'); } catch (e) { toast(e.message, true); } };
 
 /* ================= ROZ KA KAAM — owner / head report ================= */
@@ -236,12 +285,13 @@ function renderWork(){
     .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(thek(a.thekedarId).name).localeCompare(thek(b.thekedarId).name));
   const total = list.reduce((a, w) => a + num(w.qty), 0), todayQ = list.filter(w => w.date === today()).reduce((a, w) => a + num(w.qty), 0);
   const own = isOwner(), sum = {};   // thekedar → product → {q, e, rates}
-  list.forEach(w => { const k = w.thekedarId, p = w.title, e = earn(w), r = rateOf(w.thekedarId, wMid(w), w.date);
-    sum[k] = sum[k] || {}; const x = sum[k][p] = sum[k][p] || {q: 0, e: 0, rates: new Set(), noRate: 0, mid: wMid(w), size: w.size ?? null};
+  list.forEach(w => { const k = w.thekedarId, p = w.title, e = earn(w), r = rateOf(w);
+    sum[k] = sum[k] || {}; const x = sum[k][p] = sum[k][p] || {q: 0, e: 0, rates: new Set(), noRate: 0, pid: w.pid || '', mid: wMid(w)};
     x.q += num(w.qty); if (e === null) x.noRate += num(w.qty); else { x.e += e; x.rates.add(r); } });
   const thList = Object.keys(sum).sort((a, b) => String(thek(a).name).localeCompare(thek(b).name));
   const allEarn = r2(list.reduce((a, w) => a + (earn(w) || 0), 0));
-  const mOrder = x => { const i = st.models.findIndex(m => m.id === x.mid); return i < 0 ? 999 : i; };
+  const ord = {}; st.theks.forEach(t => { let i = 0; walk(t.catalog, n => { ord[n.id] = i++; }); });
+  const mOrder = x => x.pid && ord[x.pid] !== undefined ? ord[x.pid] : 9999 + Math.max(0, st.models.findIndex(m => m.id === x.mid));
   $('#view').innerHTML = `
   <div class="bar"><h2>✍ Roz ka kaam</h2>${own ? '<button class="primary" onclick="TK.logModal()">+ Entry</button>' : ''}</div>
   <p class="small muted">Thekedar apne phone se roz jo kaam karta hai, woh yahan dikhta hai.</p>
@@ -249,10 +299,10 @@ function renderWork(){
     <input type="month" value="${ym}" max="${today().slice(0, 7)}" onchange="TK.wf('wMonth',this.value)" style="width:auto"></div>
   <div class="kpis"><div><b>${fmt(total)}</b><span>Is mahine ke pieces</span></div>${own ? `<div><b class="ok">${rs(allEarn)}</b><span>Is mahine ki kamai${st.wTh ? '' : ' (sab thekedar)'}</span></div>` : ''}<div><b>${fmt(todayQ)}</b><span>Aaj ke pieces</span></div><div><b>${list.length}</b><span>Entries</span></div></div>
   ${thList.length ? `<div class="box"><h3>Hisaab — ${esc(monthLabel(ym))}</h3><table><tr><th>Thekedar</th><th>Product</th><th class="num">Pieces</th>${own ? '<th class="num">Rate</th><th class="num">Kamai</th>' : ''}</tr>
-    ${thList.map(tid => { const ps = Object.entries(sum[tid]).sort((a, b) => mOrder(a[1]) - mOrder(b[1]) || num(b[1].size) - num(a[1].size) || a[0].localeCompare(b[0], undefined, {numeric: true})), tq = ps.reduce((a, [, x]) => a + x.q, 0), te = r2(ps.reduce((a, [, x]) => a + x.e, 0)), miss = ps.some(([, x]) => x.noRate);
+    ${thList.map(tid => { const ps = Object.entries(sum[tid]).sort((a, b) => mOrder(a[1]) - mOrder(b[1]) || a[0].localeCompare(b[0], undefined, {numeric: true})), tq = ps.reduce((a, [, x]) => a + x.q, 0), te = r2(ps.reduce((a, [, x]) => a + x.e, 0)), miss = ps.some(([, x]) => x.noRate);
       return ps.map(([p, x], i) => `<tr><td>${i ? '' : '<b>' + esc(thek(tid).name) + '</b>'}</td><td>${esc(p)}</td><td class="num">${fmt(x.q)}</td>${own ? `<td class="num">${x.rates.size ? [...x.rates].map(r => rs(r)).join(' / ') : '<span class="bad small">rate nahi</span>'}</td><td class="num">${x.e ? rs(r2(x.e)) : '—'}</td>` : ''}</tr>`).join('')
         + `<tr class="tot"><td></td><td><b>Kul — ${esc(thek(tid).name)}</b></td><td class="num"><b>${fmt(tq)}</b></td>${own ? `<td></td><td class="num"><b class="ok">${rs(te)}</b>${miss ? '<div class="small bad">kuch ka rate nahi</div>' : ''}</td>` : ''}</tr>`; }).join('')}</table>
-    ${own ? '<p class="small muted" style="margin-bottom:0">Rate: Thekedar tab → thekedar ka Edit → har product ke aage ₹ / piece. "rate nahi" wale ka rate daalo, kamai apne aap jud jayegi.</p>' : ''}</div>` : ''}
+    ${own ? '<p class="small muted" style="margin-bottom:0">Rate: Thekedar tab → thekedar ke card pe 🛠 Products → ₹ / piece. "rate nahi" wale ka rate daalo, kamai apne aap jud jayegi.</p>' : ''}</div>` : ''}
   <div class="box"><h3>Entries</h3>${list.length ? `<div class="elist">${list.map(w => workRow(w, true)).join('')}</div>` : '<div class="empty">Is mahine koi entry nahi.</div>'}</div>`;
 }
 TK.finish = id => {

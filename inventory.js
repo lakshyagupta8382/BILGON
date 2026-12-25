@@ -2,13 +2,16 @@
 import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, sizeOf, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash } from './core.js';
 
 const I = {}; window.I = I;
-const st = {items: [], models: [], orders: [], txns: [], q: '', iq: ''};
+const st = {items: [], models: [], orders: [], txns: [], q: '', iq: '', cat: '', sort: 'name', catList: []};
+try { const v = JSON.parse(localStorage.getItem('bilgon_inv_view') || '{}'); if (v.sort) st.sort = v.sort; if (typeof v.cat === 'string') st.cat = v.cat; } catch (e) {}
+const saveView = () => { try { localStorage.setItem('bilgon_inv_view', JSON.stringify({cat: st.cat, sort: st.sort})); } catch (e) {} };
 export const INV = st;
 const item = id => st.items.find(x => x.id === id);
 const model = id => st.models.find(x => x.id === id);
 const isLow = i => i.stock <= 0 || (num(i.min) > 0 && i.stock <= num(i.min));
 
 function watch(after){
+  F.getDoc(F.doc(db, 'meta', 'inv_cats')).then(d => { st.catList = (d.exists() && d.data().list) || []; renderStock(); }).catch(() => {});
   let a = false, b = false;
   S.unsubs.push(F.onSnapshot(F.collection(db, 'inv_items'), s => { st.items = docs(s).filter(alive).map(i => ({...i, stock: r3(num(i.stock))})).sort(byName); a = true; if (a && b) after(); }, fail));
   S.unsubs.push(F.onSnapshot(F.collection(db, 'models'), s => { st.models = docs(s).filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byModel); b = true; if (a && b) after(); }, fail));
@@ -24,25 +27,57 @@ const addTxn = (b, t) => b.set(F.doc(F.collection(db, 'inv_txns')), {...t, by: S
 /* ================= RAW MATERIAL STOCK (owner + head) ================= */
 const value = i => r2(num(i.stock) * num(i.rate));
 I.isearch = v => { st.iq = v; renderStock(); };
+// saari categories: owner ki banayi list (khaali bhi) + materials mein jo likhi hain
+function allCatNames(){
+  const out = [], seen = new Set(), add = c => { const k = (c || '').trim(); if (k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); } };
+  st.catList.forEach(add); st.items.forEach(i => add(i.cat)); return out;
+}
+I.icat = c => { st.cat = st.cat === c ? '' : c; saveView(); renderStock(); };
+I.isort = v => { st.sort = v; saveView(); renderStock(); };
+const SORTS = {name: 'Naam (A→Z)', code: 'Code', low: 'Sabse kam stock pehle', high: 'Sabse zyada stock pehle', value: 'Sabse zyada value', rack: 'Rack / jagah'};
+const cmpNat = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', {numeric: true, sensitivity: 'base'});
+// stock kitna "bacha" hai reorder level ke hisaab se: 0 = khatam, 1 = reorder pe, zyada = theek
+const health = i => num(i.min) > 0 ? i.stock / num(i.min) : (i.stock > 0 ? 99 : 0);
+function sortItems(list){
+  const by = {
+    name: (a, b) => cmpNat(a.name, b.name),
+    code: (a, b) => (!a.code - !b.code) || cmpNat(a.code, b.code) || cmpNat(a.name, b.name),
+    low: (a, b) => health(a) - health(b) || cmpNat(a.name, b.name),
+    high: (a, b) => b.stock - a.stock || cmpNat(a.name, b.name),
+    value: (a, b) => value(b) - value(a) || cmpNat(a.name, b.name),
+    rack: (a, b) => (!a.rack - !b.rack) || cmpNat(a.rack, b.rack) || cmpNat(a.name, b.name)}[st.sort] || ((a, b) => cmpNat(a.name, b.name));
+  return list.slice().sort(by);
+}
 function renderStock(){
   if (S.tab !== 'inv:stock') return;
   const own = isMgr(), boss = isOwner(), q = st.iq.toLowerCase();
-  const list = st.items.filter(i => !q || `${i.name} ${i.cat || ''}`.toLowerCase().includes(q));
+  if (st.sort === 'value' && !boss) st.sort = 'name';
+  const allCats = {}; allCatNames().forEach(c => allCats[c] = 0); st.items.forEach(i => { const c = i.cat || 'Baaki'; allCats[c] = (allCats[c] || 0) + 1; });
+  if (st.cat && st.cat !== '__low' && !(st.cat in allCats)) st.cat = '';
+  const list = sortItems(st.items.filter(i => (!q || `${i.name} ${i.cat || ''} ${i.code || ''} ${i.rack || ''}`.toLowerCase().includes(q))
+    && (!st.cat || (st.cat === '__low' ? isLow(i) : (i.cat || 'Baaki') === st.cat))));
   const low = st.items.filter(isLow), total = st.items.reduce((s, i) => s + value(i), 0);
-  const cats = {}; list.forEach(i => (cats[i.cat || 'Baaki'] = cats[i.cat || 'Baaki'] || []).push(i));
+  // naam/code: category ke dibbe · rack: rack ke dibbe · baaki sort: ek hi list (taaki sort poori list pe dikhe)
+  const gk = st.sort === 'rack' ? (i => i.rack ? '📍 ' + i.rack : '📍 Rack nahi likha') : (st.sort === 'name' || st.sort === 'code') ? (i => i.cat || 'Baaki') : (() => SORTS[st.sort]);
+  const cats = {}; list.forEach(i => (cats[gk(i)] = cats[gk(i)] || []).push(i));
+  const gorder = Object.keys(cats).sort((a, b) => (a === '📍 Rack nahi likha') - (b === '📍 Rack nahi likha') || cmpNat(a, b));
   const had = document.activeElement?.id === 'iq';
+  const chip = (k, label, n, cls = '') => `<button class="fchip ${cls} ${st.cat === k ? 'on' : ''}" onclick="I.icat('${esc(k).replace(/'/g, '&#39;')}')">${label} <span>${n}</span></button>`;
   $('#view').innerHTML = `
-  <div class="bar"><h2>Raw Material Stock</h2><span>${boss ? '<button onclick="I.importModal()">⬆ Excel se import</button> ' : ''}${own ? '<button class="primary" onclick="I.itemModal()">+ Naya material</button>' : ''}</span></div>
+  <div class="bar"><h2>Raw Material Stock</h2><span>${boss ? '<button onclick="I.catModal()">🗂 Categories</button> <button onclick="I.importModal()">⬆ Excel se import</button> ' : ''}${own ? '<button class="primary" onclick="I.itemModal()">+ Naya material</button>' : ''}</span></div>
   <div class="kpis"><div><b>${st.items.length}</b><span>Materials</span></div><div><b class="${low.length ? 'bad' : ''}">${low.length}</b><span>Reorder level pe / khatam</span></div>
     ${boss ? `<div><b>${rs(total)}</b><span>Stock ki value (last rate se)</span></div>` : ''}<div><b>${fmt(st.models.reduce((s, m) => s + m.stock, 0))}</b><span>Ready stabilizers</span></div></div>
   ${low.length && own ? `<div class="alert r" onclick="BILGON.open('inv:reorder')"><span class="ic">🛒</span><div><b>${low.length} material reorder level pe hain</b><span class="small muted">Kharidne ki list dekho →</span></div></div>` : ''}
-  <input id="iq" placeholder="🔍 Material dhoondo…" value="${esc(st.iq)}" oninput="I.isearch(this.value)" style="margin-bottom:10px">
-  ${Object.keys(cats).length ? Object.keys(cats).sort().map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${esc(i.name)}</b><b>${fmt(i.stock)} ${esc(i.unit)}</b></div>
+  <div class="ifilt"><input id="iq" placeholder="🔍 Naam, code ya rack se dhoondo…" value="${esc(st.iq)}" oninput="I.isearch(this.value)">
+    <select onchange="I.isort(this.value)" title="Sort">${Object.keys(SORTS).filter(k => k !== 'value' || boss).map(k => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>↕ ${SORTS[k]}</option>`).join('')}</select></div>
+  <div class="fchips">${chip('', 'Sab', st.items.length)}${Object.keys(allCats).sort(cmpNat).map(c => chip(c, esc(c), allCats[c])).join('')}${low.length ? chip('__low', '⚠ Kam stock', low.length, 'lowc') : ''}</div>
+  ${gorder.length ? gorder.map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${i.code ? `<span class="icode">${esc(i.code)}</span> ` : ''}${esc(i.name)}${i.rack ? ` <span class="irack">📍 ${esc(i.rack)}</span>` : ''}</b><b>${fmt(i.stock)} ${esc(i.unit)}</b></div>
     <div class="l2"><span>${i.stock <= 0 ? '<span class="pill p-bad">Khatam</span>' : isLow(i) ? '<span class="pill p-warn">Reorder</span>' : '<span class="pill p-ok">OK</span>'}${num(i.min) ? ' Reorder at ' + fmt(i.min) : ''}</span><span>${own && num(i.rate) ? rs(i.rate) + '/' + esc(i.unit) + (boss ? ' · ' + rs(value(i)) : '') : ''}</span></div>
     <div class="acts"><button class="sm okb" onclick="I.move('${i.id}','IN')">+ IN</button><button class="sm warnb" onclick="I.move('${i.id}','OUT')">− OUT</button>
     ${own ? `<button class="sm" onclick="I.adjust('${i.id}')">Physical count</button><button class="sm" onclick="I.itemModal('${i.id}')">Edit</button>${boss ? `<button class="sm del" onclick="I.delItem('${i.id}')">Delete</button>` : ''}` : ''}</div></div>`).join('')}</div></div>`).join('')
-    : `<div class="box"><div class="empty">${st.items.length ? 'Kuch nahi mila.' : 'Abhi koi material nahi.' + (own ? ' "+ Naya material" se current stock daalo.' : '')}</div></div>`}`;
+    : `<div class="box"><div class="empty">${st.items.length ? (st.cat ? 'Is filter mein kuch nahi. Upar "Sab" dabao.' : 'Kuch nahi mila.') : 'Abhi koi material nahi.' + (own ? ' "+ Naya material" se current stock daalo.' : '')}</div></div>`}`;
   if (had) { const el = $('#iq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  const on = document.querySelector('.fchip.on'), row = on?.parentElement; if (row) row.scrollLeft = Math.max(0, on.offsetLeft - row.offsetLeft - 40);
 }
 /* ================= EXCEL / CSV SE IMPORT (owner) =================
    Koi bhi Excel chalega: app khud column pehchanta hai (naam, unit, category, stock, rate, reorder),
@@ -56,7 +91,9 @@ const FIELDS = [
   ['stock', 'Stock (abhi kitna hai)', ['stock', 'qty', 'quantity', 'balance', 'closing', 'closing stock', 'current stock', 'in hand', 'stock in hand', 'available', 'bal qty', 'closing qty']],
   ['rate', 'Rate ₹', ['rate', 'price', 'cost', 'unit price', 'purchase rate', 'rate rs', 'mrp', 'per unit']],
   ['min', 'Reorder level', ['min', 'minimum', 'reorder', 'reorder level', 'min stock', 'minimum stock', 'alert']],
-  ['rq', 'Kitna mangwana', ['reorder qty', 'order qty', 'reorder quantity', 'mangwana']]];
+  ['rq', 'Kitna mangwana', ['reorder qty', 'order qty', 'reorder quantity', 'mangwana']],
+  ['code', 'Item code', ['code', 'item code', 'sku', 'part no', 'part number', 'item no', 'sr code']],
+  ['rack', 'Rack / jagah', ['rack', 'location', 'bin', 'shelf', 'jagah', 'place', 'rack no']]];
 const norm = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const numOf = v => { if (typeof v === 'number') return v; const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : 0; };
 const unitOf = v => { const m = String(v ?? '').match(/[\d.,]+\s*([a-zA-Z]{1,6})\s*$/); return m ? m[1].toLowerCase() : ''; };
@@ -94,7 +131,8 @@ function impParse(){
     const stockCell = m.stock !== undefined ? r[m.stock] : '';
     const d = {name, unit: (m.unit !== undefined ? String(r[m.unit]).trim().toLowerCase().slice(0, 12) : '') || unitOf(stockCell) || 'pcs',
       cat: m.cat !== undefined ? String(r[m.cat]).trim().slice(0, 40) : '', stock: m.stock !== undefined ? r3(Math.max(0, numOf(stockCell))) : null,
-      rate: m.rate !== undefined ? r2(Math.max(0, numOf(r[m.rate]))) : null, min: m.min !== undefined ? Math.max(0, numOf(r[m.min])) : null, rq: m.rq !== undefined ? Math.max(0, numOf(r[m.rq])) : null};
+      rate: m.rate !== undefined ? r2(Math.max(0, numOf(r[m.rate]))) : null, min: m.min !== undefined ? Math.max(0, numOf(r[m.min])) : null, rq: m.rq !== undefined ? Math.max(0, numOf(r[m.rq])) : null,
+      code: m.code !== undefined ? String(r[m.code] ?? '').trim().toUpperCase().replace(/\s+/g, '-').slice(0, 20) : '', rack: m.rack !== undefined ? String(r[m.rack] ?? '').trim().slice(0, 30) : ''};
     const key = name.toLowerCase(); if (out.has(key)) dup.push(name); out.set(key, d);
   });
   const list = [...out.values()].map(d => ({...d, ex: st.items.find(i => i.name.toLowerCase() === d.name.toLowerCase())}));
@@ -120,12 +158,12 @@ I.impRun = async () => {
   const flush = async () => { if (n) { await b.commit(); b = F.writeBatch(db); n = 0; } };
   for (const d of list) {
     if (d.ex) {
-      const patch = {}; if (d.rate !== null && d.rate > 0) patch.rate = d.rate; if (d.min !== null) patch.min = d.min; if (d.rq !== null) patch.reorderQty = d.rq; if (d.cat && !d.ex.cat) patch.cat = d.cat;
+      const patch = {}; if (d.rate !== null && d.rate > 0) patch.rate = d.rate; if (d.min !== null) patch.min = d.min; if (d.rq !== null) patch.reorderQty = d.rq; if (d.cat && !d.ex.cat) patch.cat = d.cat; if (d.code) patch.code = d.code; if (d.rack) patch.rack = d.rack;
       if (d.stock !== null && r3(d.stock - num(d.ex.stock)) !== 0) { patch.stock = d.stock; addTxn(b, {itemId: d.ex.id, name: d.ex.name, unit: d.ex.unit, qty: r3(d.stock - num(d.ex.stock)), type: 'ADJUST', date: today(), note: 'Excel import'}); n++; }
       if (Object.keys(patch).length) { b.update(F.doc(db, 'inv_items', d.ex.id), patch); n++; }
     } else {
       const ref = F.doc(F.collection(db, 'inv_items')), stock = d.stock || 0;
-      b.set(ref, {name: d.name, unit: d.unit, cat: d.cat, min: d.min || 0, reorderQty: d.rq || 0, rate: d.rate || 0, stock, deleted: false}); n++;
+      b.set(ref, {name: d.name, code: d.code, rack: d.rack, unit: d.unit, cat: d.cat, min: d.min || 0, reorderQty: d.rq || 0, rate: d.rate || 0, stock, deleted: false}); n++;
       if (stock) { addTxn(b, {itemId: ref.id, name: d.name, unit: d.unit, qty: stock, type: 'OPENING', date: today(), note: 'Excel import'}); n++; }
     }
     if (n >= 400) await flush();
@@ -141,21 +179,75 @@ I.moveModel = async (id, d) => {
   const b = F.writeBatch(db); list.forEach((m, k) => { if (m.order !== k + 1) b.update(F.doc(db, 'models', m.id), {order: k + 1}); });
   try { await b.commit(); } catch (e) { toast(e.message, true); }
 };
+// Code apne aap: category ke pehle 2-3 akshar + agla number (Copper → CU-03, Electronics → EL-05)
+const PREF = {copper: 'CU', electronics: 'EL', cabinet: 'CB', body: 'CB', core: 'CR', lamination: 'CR', hardware: 'HW', packing: 'PK', wire: 'WR'};
+function codePrefix(cat, name){
+  const t = `${cat || ''} ${name || ''}`.toLowerCase();
+  for (const k in PREF) if (t.includes(k)) return PREF[k];
+  const w = (cat || name || 'IT').replace(/[^a-zA-Z ]/g, '').trim().split(/\s+/);
+  return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || 'IT').slice(0, 2)).toUpperCase();
+}
+I.autoCode = () => {
+  const f = $('#dlgForm'), pre = codePrefix(f.elements.cat.value, f.elements.nm.value);
+  const used = st.items.map(i => (i.code || '').toUpperCase()).filter(c => c.startsWith(pre + '-')).map(c => parseInt(c.slice(pre.length + 1)) || 0);
+  f.elements.code.value = pre + '-' + String((used.length ? Math.max(...used) : 0) + 1).padStart(2, '0');
+};
+/* ---- Categories (owner): nayi banao, naam badlo, do ko milao, khaali hatao ---- */
+const catCount = c => st.items.filter(i => (i.cat || '').toLowerCase() === c.toLowerCase()).length;
+function catRow(c){
+  const n = catCount(c);
+  return `<div class="row catrow"><input class="cn" data-old="${esc(c)}" value="${esc(c)}" maxlength="40"><span class="chip">${n} material</span>
+    ${n ? '<span style="width:34px"></span>' : `<button type="button" class="x" title="Hatao" onclick="this.parentElement.remove()">✕</button>`}</div>`;
+}
+I.catAdd = () => {
+  const el = $('#catNew'), v = el.value.trim().slice(0, 40); if (!v) { el.focus(); return; }
+  const have = [...document.querySelectorAll('#catRows .cn')].map(x => x.value.trim().toLowerCase());
+  if (have.includes(v.toLowerCase())) { $('#dlgErr').textContent = '"' + v + '" pehle se hai.'; return; }
+  $('#catRows').insertAdjacentHTML('beforeend', catRow(v)); el.value = ''; el.focus(); $('#dlgErr').textContent = '';
+};
+I.catModal = () => {
+  const cats = allCatNames().sort(cmpNat);
+  openModal({title: '🗂 Categories', ok: 'Save',
+    body: `<p class="small muted" style="margin-top:0">Naam badlo toh us category ke saare material apne aap nayi naam mein chale jayenge. Kisi ka naam badal ke <b>doosri category ka naam</b> likh doge toh dono <b>mil jayengi</b>. ✕ sirf khaali category pe aata hai.</p>
+      <div id="catRows">${cats.map(catRow).join('') || '<p class="muted">Abhi koi category nahi.</p>'}</div>
+      <div class="row" style="margin-top:10px"><input id="catNew" placeholder="Nayi category, jaise Hardware" maxlength="40" onkeydown="if(event.key==='Enter'){event.preventDefault();I.catAdd()}"><button type="button" class="sm" onclick="I.catAdd()">+ Banao</button></div>`,
+    onSubmit: async f => {
+      const rows = [...f.querySelectorAll('#catRows .cn')].map(x => ({old: x.dataset.old || '', name: x.value.trim().slice(0, 40)}));
+      if (rows.some(r => !r.name)) return 'Category ka naam khaali nahi ho sakta.';
+      // naya naam pehle se kisi aur ka ho toh wahi spelling (merge)
+      const finalOf = {}, list = [];
+      rows.sort((x, y) => (x.name !== x.old) - (y.name !== y.old));   // jo naam nahi badle unki spelling pehle (milane pe wahi rahe)
+      rows.forEach(r => { const hit = list.find(x => x.toLowerCase() === r.name.toLowerCase()); const nm = hit || r.name; if (!hit) list.push(nm); if (r.old) finalOf[r.old.toLowerCase()] = nm; });
+      const moves = st.items.filter(i => i.cat && finalOf[i.cat.toLowerCase()] !== undefined && finalOf[i.cat.toLowerCase()] !== i.cat);
+      const merged = rows.length - list.length;
+      let b = F.writeBatch(db), n = 0;
+      for (const i of moves) { b.update(F.doc(db, 'inv_items', i.id), {cat: finalOf[i.cat.toLowerCase()]}); if (++n >= 400) { await b.commit(); b = F.writeBatch(db); n = 0; } }
+      if (n) await b.commit();
+      await F.setDoc(F.doc(db, 'meta', 'inv_cats'), {list});
+      st.catList = list; if (st.cat && finalOf[st.cat.toLowerCase()]) st.cat = finalOf[st.cat.toLowerCase()]; saveView();
+      toast('✓ Saved' + (moves.length ? ` · ${moves.length} material ki category badli` : '') + (merged ? ` · ${merged} category mila di` : '')); renderStock();
+    }});
+};
 I.itemModal = id => {
-  const it = id ? item(id) : null, cats = [...new Set(st.items.map(i => i.cat).filter(Boolean))];
+  const it = id ? item(id) : null, cats = allCatNames();
   openModal({title: it ? 'Edit — ' + it.name : 'Naya raw material',
     body: `<label>Material ka naam<input name="nm" required value="${esc(it?.name)}" placeholder="e.g. Copper wire 22 SWG"></label>
+      <div class="two"><label>Item code <a href="#" class="small" onclick="event.preventDefault();I.autoCode()">(apne aap banao)</a><input name="code" value="${esc(it?.code || '')}" placeholder="e.g. CU-01" style="text-transform:uppercase"></label>
+        <label>Rack / jagah (kahan rakha hai)<input name="rack" list="iracks" value="${esc(it?.rack || '')}" placeholder="e.g. Rack A-3"></label></div>
+      <datalist id="iracks">${[...new Set(st.items.map(i => i.rack).filter(Boolean))].sort(cmpNat).map(r => `<option value="${esc(r)}">`).join('')}</datalist>
       <div class="two"><label>Unit<input name="unit" list="iunits" required value="${esc(it?.unit || 'pcs')}"></label><label>Category<input name="cat" list="icats" value="${esc(it?.cat || '')}" placeholder="Copper, Electronics…"></label></div>
       <div class="two"><label>Reorder level (itna bachne pe alert)<input name="min" type="number" step="any" min="0" value="${it ? num(it.min) : 0}"></label><label>Kitna mangwana (reorder qty)<input name="rq" type="number" step="any" min="0" value="${it ? num(it.reorderQty) : ''}"></label></div>
       <label>Rate ₹ per unit (supplier se maal aane pe apne aap update hota hai)<input name="rate" type="number" step="any" min="0" value="${it ? num(it.rate) : ''}"></label>
       ${it ? '<p class="small muted">Stock badalna ho toh IN / OUT / Physical count use karo.</p>' : '<label>Abhi kitna stock hai<input name="stock" type="number" step="any" min="0" value="0"></label>'}
       <p class="small muted">Tip: reorder level = roz ka kharch × supplier ko lagne wale din + thoda safety.</p>
       <datalist id="iunits"><option value="pcs"><option value="kg"><option value="m"><option value="roll"><option value="set"><option value="ltr"><option value="box"></datalist>
-      <datalist id="icats">${cats.map(c => `<option value="${esc(c)}">`).join('')}<option value="Copper / Winding"><option value="Electronics"><option value="Cabinet / Body"><option value="Core / Lamination"><option value="Hardware"><option value="Packing"></datalist>`,
+      <datalist id="icats">${(cats.length ? cats : ['Copper / Winding', 'Electronics', 'Cabinet / Body', 'Core / Lamination', 'Hardware', 'Packing']).map(c => `<option value="${esc(c)}">`).join('')}</datalist>`,
     onSubmit: async f => {
       const name = val(f, 'nm').trim().slice(0, 80); if (!name) return 'Naam daalo.';
       if (st.items.some(x => x.id !== it?.id && x.name.toLowerCase() === name.toLowerCase())) return 'Ye material pehle se hai.';
-      const d = {name, unit: val(f, 'unit').trim().slice(0, 12) || 'pcs', cat: val(f, 'cat').trim().slice(0, 40), min: Math.max(0, num(val(f, 'min'))), reorderQty: Math.max(0, num(val(f, 'rq'))), rate: r2(Math.max(0, num(val(f, 'rate'))))};
+      const code = val(f, 'code').trim().toUpperCase().replace(/\s+/g, '-').slice(0, 20), rack = val(f, 'rack').trim().slice(0, 30);
+      if (code) { const dup = st.items.find(x => x.id !== it?.id && (x.code || '').toUpperCase() === code); if (dup) return 'Code ' + code + ' pehle se "' + dup.name + '" ka hai.'; }
+      const d = {code, rack, name, unit: val(f, 'unit').trim().slice(0, 12) || 'pcs', cat: val(f, 'cat').trim().slice(0, 40), min: Math.max(0, num(val(f, 'min'))), reorderQty: Math.max(0, num(val(f, 'rq'))), rate: r2(Math.max(0, num(val(f, 'rate'))))};
       if (it) { await F.updateDoc(F.doc(db, 'inv_items', it.id), d); toast('✓ Saved'); return; }
       const stock = r3(Math.max(0, num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'inv_items')), b = F.writeBatch(db);
       b.set(ref, {...d, stock, deleted: false});

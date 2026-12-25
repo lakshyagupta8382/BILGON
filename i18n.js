@@ -15,6 +15,7 @@ const P = {
 };
 const W = {
   // roz ke Hindi shabd
+  code: 'कोड', rack: 'रैक', jagah: 'जगह', rakha: 'रखा',
   aaj: 'आज', aage: 'आगे', aane: 'आने', aap: 'आप', aate: 'आते', aaya: 'आया', aaye: 'आए', aayega: 'आएगा', aayi: 'आई', ab: 'अब', abhi: 'अभी', alag: 'अलग', apna: 'अपना', apne: 'अपने', apni: 'अपनी',
   asli: 'असली', aur: 'और', baad: 'बाद', baaki: 'बाकी', baar: 'बार', bachega: 'बचेगा', bachne: 'बचने', bachta: 'बचता', bache: 'बचे', bacha: 'बचा', bahut: 'बहुत', ban: 'बन', bana: 'बना', banana: 'बनाना', banao: 'बनाओ',
   band: 'बंद', bane: 'बने', banega: 'बनेगा', bata: 'बता', bataya: 'बताया', batao: 'बताओ', beech: 'बीच', bhej: 'भेज', bheja: 'भेजा', bheje: 'भेजे', bhejna: 'भेजना', bhejo: 'भेजो', bhi: 'भी', bina: 'बिना',

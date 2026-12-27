@@ -15,6 +15,7 @@ const P = {
 };
 const W = {
   // roz ke Hindi shabd
+  munafa: 'मुनाफ़ा', lagat: 'लागत', parties: 'पार्टियाँ', bike: 'बिके', dealer: 'डीलर', andaaza: 'अंदाज़ा', andaazan: 'अंदाज़न', ghatao: 'घटाओ', bikne: 'बिकने', leti: 'लेती', aakhri: 'आख़िरी', sale: 'सेल', bills: 'बिल',
   code: 'कोड', rack: 'रैक', jagah: 'जगह', rakha: 'रखा',
   aaj: 'आज', aage: 'आगे', aane: 'आने', aap: 'आप', aate: 'आते', aaya: 'आया', aaye: 'आए', aayega: 'आएगा', aayi: 'आई', ab: 'अब', abhi: 'अभी', alag: 'अलग', apna: 'अपना', apne: 'अपने', apni: 'अपनी',
   asli: 'असली', aur: 'और', baad: 'बाद', baaki: 'बाकी', baar: 'बार', bachega: 'बचेगा', bachne: 'बचने', bachta: 'बचता', bache: 'बचे', bacha: 'बचा', bahut: 'बहुत', ban: 'बन', bana: 'बना', banana: 'बनाना', banao: 'बनाओ',

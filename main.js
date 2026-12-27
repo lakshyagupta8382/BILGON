@@ -5,12 +5,13 @@ import { SECTION as HOME } from './home.js';
 import { SECTION as INV } from './inventory.js';
 import { SECTION as SUP, supplierMe } from './suppliers.js';
 import { SECTION as TH, thekedarMe } from './thekedar.js';
+import { SECTION as SALES } from './sales.js';
 import { SECTION as TRASH } from './trash.js';
 import { startI18n } from './i18n.js';
 startI18n();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
-const SECTIONS = [HOME, INV, SUP, TH, TRASH];
+const SECTIONS = [HOME, INV, SALES, SUP, TH, TRASH];
 const ROLE_NAME = {store: 'Store head', owner: 'Owner', head: 'Head', supplier: 'Supplier', thekedar: 'Thekedar'};
 
 /* Role comes from the Firebase rules (no phone numbers in this public code):

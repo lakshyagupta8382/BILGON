@@ -16,6 +16,9 @@ const KINDS = [
   {col: 'thekedars', label: '👷 Thekedar', line: x => [x.name, x.kaam || '']},
   {col: 'th_jobs', label: '👷 Thekedar ka kaam', line: x => ['#' + x.no + ' ' + x.title, fmt(x.qty || 0) + ' pcs · ' + (x.dueDate || '')]},
   {col: 'th_work', label: '👷 Roz ka kaam (entries)', line: x => [x.title, fmt(x.qty || 0) + ' pcs · ' + (x.date || '')]},
+  {col: 'sales', label: '💰 Sale bills', line: x => ['Bill #' + (x.no || '') + ' · ' + (x.party || ''), rs(x.total || 0) + ' · ' + (x.date || '')]},
+  {col: 'sale_payments', label: '💰 Party se mila paisa', line: x => [(x.party || '') + ' ' + rs(x.amount || 0), (x.mode || '') + ' · ' + (x.date || '')]},
+  {col: 'sale_parties', label: '💰 Parties', line: x => [x.name, x.city || x.phone || '']},
   {col: 'th_payments', label: '👷 Thekedar advance / payment', line: x => [(x.type || 'Payment') + ' ' + rs(x.amount || 0), x.date || '']}
 ];
 let found = [];

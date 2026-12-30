@@ -51,7 +51,7 @@ T.restore = async (col, id) => {
     await F.updateDoc(F.doc(db, col, id), {deleted: false, deletedAt: null});
     if (col === 'sp_entries') await reverseEntry(x, +1);   // checked supplier maal goes back into stock
     if (col === 'suppliers' && x.loginEmail) await F.setDoc(F.doc(db, 'sp_logins', x.loginEmail), {supplierId: id, name: x.name});
-    if (col === 'thekedars' && x.loginEmail) await F.setDoc(F.doc(db, 'th_logins', x.loginEmail), {thekedarId: id, name: x.name});
+    if (col === 'thekedars' && x.loginEmail) await F.setDoc(F.doc(db, 'th_logins', x.loginEmail), {thekedarId: id, name: x.name, catalog: x.catalog || []});
     toast('↩ Restore ho gaya'); load();
   } catch (e) { toast(e.message, true); }
 };

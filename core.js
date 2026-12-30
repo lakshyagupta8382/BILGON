@@ -7,8 +7,13 @@ import * as F from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestor
 export { CONFIG, F };
 export const fb = initializeApp(CONFIG.firebase);
 export const auth = getAuth(fb);
-// Memory cache only: no copy of factory data is kept on phones, so a permanent delete leaves nothing behind.
-export const db = F.getFirestore(fb);
+// Data phone pe nahi rakha jata (permanent delete ke baad kahin copy na bache). Sirf head ke phone pe offline copy hoti hai, taaki bina net bhi attendance lage.
+export const savedRole = () => { try { return JSON.parse(localStorage.getItem('bilgon_role')) || {}; } catch (e) { return {}; } };
+export let OFFLINE = false;
+export const db = (() => {
+  if (savedRole().role === 'head') try { const d = F.initializeFirestore(fb, {localCache: F.persistentLocalCache({tabManager: F.persistentMultipleTabManager()})}); OFFLINE = true; return d; } catch (e) {}
+  return F.getFirestore(fb);
+})();
 
 /* ---------- helpers ---------- */
 export const $ = s => document.querySelector(s);

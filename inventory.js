@@ -10,16 +10,22 @@ const item = id => st.items.find(x => x.id === id);
 const model = id => st.models.find(x => x.id === id);
 const isLow = i => i.stock <= 0 || (num(i.min) > 0 && i.stock <= num(i.min));
 
+/* Bundle mein aata hai, piece mein lagta hai (nut bolt, screw…): item.sub = {unit:'pcs', per:500}.
+   Stock, rate, PO sab kharid ki unit (bundle) mein hi rehta hai; BOM mein sq = kitne piece, qty = wahi bundle mein (sq / per). */
+const r6 = x => Math.round(x * 1e6) / 1e6;
+const subOf = i => i && i.sub && num(i.sub.per) > 1 && i.sub.unit ? {unit: i.sub.unit, per: num(i.sub.per)} : null;
+const qtyU = (it, q) => { const u = subOf(it); return u ? `${fmt(r2(q * u.per))} ${esc(u.unit)}` : `${fmt(q)} ${esc(it?.unit || '')}`; };
+const subTxt = (it, q = it.stock) => subOf(it) ? ` <span class="small muted" style="font-weight:500">= ${qtyU(it, q)}</span>` : '';
 function watch(after){
   F.getDoc(F.doc(db, 'meta', 'inv_cats')).then(d => { st.catList = (d.exists() && d.data().list) || []; renderStock(); }).catch(() => {});
   let a = false, b = false;
-  S.unsubs.push(F.onSnapshot(F.collection(db, 'inv_items'), s => { st.items = docs(s).filter(alive).map(i => ({...i, stock: r3(num(i.stock))})).sort(byName); a = true; if (a && b) after(); }, fail));
+  S.unsubs.push(F.onSnapshot(F.collection(db, 'inv_items'), s => { st.items = docs(s).filter(alive).map(i => ({...i, stock: r6(num(i.stock))})).sort(byName); a = true; if (a && b) after(); }, fail));
   S.unsubs.push(F.onSnapshot(F.collection(db, 'models'), s => { st.models = docs(s).filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byModel); b = true; if (a && b) after(); }, fail));
 }
 function canMake(m){
   if (!m.bom || !m.bom.length) return {n: null, bottleneck: null};
   let n = Infinity, bottleneck = null;
-  for (const b of m.bom) { const it = item(b.itemId); const s = it ? it.stock : 0; const k = b.qty > 0 ? Math.floor((s + 1e-9) / b.qty) : Infinity; if (k < n) { n = k; bottleneck = it; } }
+  for (const b of m.bom) { const it = item(b.itemId); const s = it ? it.stock : 0; const k = b.qty > 0 ? Math.floor(s / b.qty + 1e-6) : Infinity; if (k < n) { n = k; bottleneck = it; } }
   return {n: n === Infinity ? 0 : n, bottleneck};
 }
 const addTxn = (b, t) => b.set(F.doc(F.collection(db, 'inv_txns')), {...t, by: S.role, at: F.serverTimestamp(), deleted: false});
@@ -71,7 +77,7 @@ function renderStock(){
   <div class="ifilt"><input id="iq" placeholder="🔍 Naam, code ya rack se dhoondo…" value="${esc(st.iq)}" oninput="I.isearch(this.value)">
     <select onchange="I.isort(this.value)" title="Sort">${Object.keys(SORTS).filter(k => k !== 'value' || boss).map(k => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>↕ ${SORTS[k]}</option>`).join('')}</select></div>
   <div class="fchips">${chip('', 'Sab', st.items.length)}${Object.keys(allCats).sort(cmpNat).map(c => chip(c, esc(c), allCats[c])).join('')}${low.length ? chip('__low', '⚠ Kam stock', low.length, 'lowc') : ''}</div>
-  ${gorder.length ? gorder.map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${i.code ? `<span class="icode">${esc(i.code)}</span> ` : ''}${esc(i.name)}${i.rack ? ` <span class="irack">📍 ${esc(i.rack)}</span>` : ''}</b><b>${fmt(i.stock)} ${esc(i.unit)}</b></div>
+  ${gorder.length ? gorder.map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${i.code ? `<span class="icode">${esc(i.code)}</span> ` : ''}${esc(i.name)}${i.rack ? ` <span class="irack">📍 ${esc(i.rack)}</span>` : ''}</b><b>${fmt(i.stock)} ${esc(i.unit)}${subTxt(i)}</b></div>
     <div class="l2"><span>${i.stock <= 0 ? '<span class="pill p-bad">Khatam</span>' : isLow(i) ? '<span class="pill p-warn">Reorder</span>' : '<span class="pill p-ok">OK</span>'}${num(i.min) ? ' Reorder at ' + fmt(i.min) : ''}</span><span>${own && num(i.rate) ? rs(i.rate) + '/' + esc(i.unit) + (boss ? ' · ' + rs(value(i)) : '') : ''}</span></div>
     <div class="acts"><button class="sm okb" onclick="I.move('${i.id}','IN')">+ IN</button><button class="sm warnb" onclick="I.move('${i.id}','OUT')">− OUT</button>
     ${own ? `<button class="sm" onclick="I.adjust('${i.id}')">Physical count</button><button class="sm" onclick="I.itemModal('${i.id}')">Edit</button>${boss ? `<button class="sm del" onclick="I.delItem('${i.id}')">Delete</button>` : ''}` : ''}</div></div>`).join('')}</div></div>`).join('')
@@ -236,11 +242,14 @@ I.itemModal = id => {
         <label>Rack / jagah (kahan rakha hai)<input name="rack" list="iracks" value="${esc(it?.rack || '')}" placeholder="e.g. Rack A-3"></label></div>
       <datalist id="iracks">${[...new Set(st.items.map(i => i.rack).filter(Boolean))].sort(cmpNat).map(r => `<option value="${esc(r)}">`).join('')}</datalist>
       <div class="two"><label>Unit<input name="unit" list="iunits" required value="${esc(it?.unit || 'pcs')}"></label><label>Category<input name="cat" list="icats" value="${esc(it?.cat || '')}" placeholder="Copper, Electronics…"></label></div>
+      <div class="subbox"><b class="small">🔩 Bundle / box mein aata hai par piece mein lagta hai? (nut, bolt, screw…)</b>
+        <div class="two" style="margin-top:6px"><label>1 bundle / box mein kitne<input name="sper" type="number" step="any" min="0" inputmode="decimal" value="${subOf(it)?.per || ''}" placeholder="e.g. 500 (warna khaali)"></label><label>Andar ki unit<input name="sunit" list="iunits" value="${esc(subOf(it)?.unit || 'pcs')}"></label></div>
+        <p class="small muted" style="margin:-4px 0 0">Upar <b>Unit</b> mein "bundle" likho. Phir BOM mein seedha pieces likh sakoge, jaise 10 bolt.</p></div>
       <div class="two"><label>Reorder level (itna bachne pe alert)<input name="min" type="number" step="any" min="0" value="${it ? num(it.min) : 0}"></label><label>Kitna mangwana (reorder qty)<input name="rq" type="number" step="any" min="0" value="${it ? num(it.reorderQty) : ''}"></label></div>
       <label>Rate ₹ per unit (supplier se maal aane pe apne aap update hota hai)<input name="rate" type="number" step="any" min="0" value="${it ? num(it.rate) : ''}"></label>
       ${it ? '<p class="small muted">Stock badalna ho toh IN / OUT / Physical count use karo.</p>' : '<label>Abhi kitna stock hai<input name="stock" type="number" step="any" min="0" value="0"></label>'}
       <p class="small muted">Tip: reorder level = roz ka kharch × supplier ko lagne wale din + thoda safety.</p>
-      <datalist id="iunits"><option value="pcs"><option value="kg"><option value="m"><option value="roll"><option value="set"><option value="ltr"><option value="box"></datalist>
+      <datalist id="iunits"><option value="pcs"><option value="bundle"><option value="packet"><option value="kg"><option value="m"><option value="roll"><option value="set"><option value="ltr"><option value="box"></datalist>
       <datalist id="icats">${(cats.length ? cats : ['Copper / Winding', 'Electronics', 'Cabinet / Body', 'Core / Lamination', 'Hardware', 'Packing']).map(c => `<option value="${esc(c)}">`).join('')}</datalist>`,
     onSubmit: async f => {
       const name = val(f, 'nm').trim().slice(0, 80); if (!name) return 'Naam daalo.';
@@ -248,7 +257,19 @@ I.itemModal = id => {
       const code = val(f, 'code').trim().toUpperCase().replace(/\s+/g, '-').slice(0, 20), rack = val(f, 'rack').trim().slice(0, 30);
       if (code) { const dup = st.items.find(x => x.id !== it?.id && (x.code || '').toUpperCase() === code); if (dup) return 'Code ' + code + ' pehle se "' + dup.name + '" ka hai.'; }
       const d = {code, rack, name, unit: val(f, 'unit').trim().slice(0, 12) || 'pcs', cat: val(f, 'cat').trim().slice(0, 40), min: Math.max(0, num(val(f, 'min'))), reorderQty: Math.max(0, num(val(f, 'rq'))), rate: r2(Math.max(0, num(val(f, 'rate'))))};
-      if (it) { await F.updateDoc(F.doc(db, 'inv_items', it.id), d); toast('✓ Saved'); return; }
+      const per = num(val(f, 'sper')), su = val(f, 'sunit').trim().slice(0, 12) || 'pcs';
+      if (per && per <= 1) return '1 bundle mein kitne: 1 se zyada hona chahiye.';
+      if (per && su.toLowerCase() === d.unit.toLowerCase()) return 'Unit aur andar ki unit alag honi chahiye. Jaise Unit: bundle, andar: pcs.';
+      d.sub = per ? {unit: su, per} : null;
+      if (it) {
+        const was = subOf(it), b = F.writeBatch(db); b.update(F.doc(db, 'inv_items', it.id), d);
+        const used = (was?.per || 0) !== per ? st.models.filter(m => m.bom.some(x => x.itemId === it.id)) : [], fix = used.filter(m => m.bom.some(x => x.itemId === it.id && x.sq));
+        if (fix.length && !isOwner()) return 'Ye material BOM mein laga hai, isliye "1 bundle mein kitne" sirf owner badal sakta hai.';
+        fix.forEach(m => b.update(F.doc(db, 'models', m.id), {bom: m.bom.map(x => { if (x.itemId !== it.id || !x.sq) return x; return per ? {...x, qty: x.sq / per} : {itemId: x.itemId, qty: r6(x.qty)}; })}));   // 10 bolt 10 hi rahe
+        await b.commit();
+        const chk = per && !was ? used : [];
+        toast(chk.length ? 'Saved. Ab in models ke BOM mein pieces sahi karo: ' + chk.map(m => m.name).slice(0, 4).join(', ') + (chk.length > 4 ? '…' : '') : '✓ Saved', !!chk.length); return;
+      }
       const stock = r3(Math.max(0, num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'inv_items')), b = F.writeBatch(db);
       b.set(ref, {...d, stock, deleted: false});
       if (stock) addTxn(b, {itemId: ref.id, name, unit: d.unit, qty: stock, type: 'OPENING', date: today(), note: 'Starting stock'});
@@ -265,7 +286,7 @@ function renderReorder(){
   $('#view').innerHTML = `
   <div class="bar"><h2>🛒 Kharidna hai</h2>${low.length ? '<button class="primary" onclick="I.makePO()">PO banao (chune hue)</button>' : ''}</div>
   <p class="small muted">Jo material apne reorder level pe ya usse neeche hai. Suggested qty = item ki "reorder qty", warna reorder level ka dugna. Tick karke supplier ko Purchase Order bhejo.</p>
-  <div class="box">${low.length ? `<div class="elist">${low.map(i => `<div class="ei lowi"><div class="l1"><label style="margin:0;display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" class="ro" value="${i.id}" checked style="width:auto"> ${esc(i.name)}</label><b>${fmt(i.stock)} ${esc(i.unit)}</b></div>
+  <div class="box">${low.length ? `<div class="elist">${low.map(i => `<div class="ei lowi"><div class="l1"><label style="margin:0;display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" class="ro" value="${i.id}" checked style="width:auto"> ${esc(i.name)}</label><b>${fmt(i.stock)} ${esc(i.unit)}${subTxt(i)}</b></div>
     <div class="l2"><span>Reorder level ${fmt(i.min)} · Mangwao <b>${fmt(suggest(i))} ${esc(i.unit)}</b></span><span>${num(i.rate) ? '≈ ' + rs(suggest(i) * num(i.rate)) : ''}</span></div></div>`).join('')}</div>
     <p class="small muted" style="margin-bottom:0">Andaazan kharcha: <b>${rs(est)}</b> (last rate se)</p>` : '<div class="empty">Sab material theek hai 👍 Kuch kharidna nahi.</div>'}</div>`;
 }
@@ -277,24 +298,25 @@ I.makePO = () => {
 I.move = (id, type) => {
   const it = item(id);
   openModal({title: (type === 'IN' ? '+ Stock IN (aaya) — ' : '− Stock OUT (gaya) — ') + it.name,
-    body: `<p class="muted" style="margin-top:0">Abhi stock: <b>${fmt(it.stock)} ${esc(it.unit)}</b></p>
-      <div class="two"><label>Quantity (${esc(it.unit)})<input name="qty" type="number" inputmode="decimal" step="any" min="0" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}" required></label></div>
+    body: `<p class="muted" style="margin-top:0">Abhi stock: <b>${fmt(it.stock)} ${esc(it.unit)}</b>${subTxt(it)}</p>
+      ${subOf(it) ? `<label>Kis mein likhoge<select name="u"><option value="">${esc(it.unit)} (1 = ${fmt(subOf(it).per)} ${esc(subOf(it).unit)})</option><option value="s" ${type === 'OUT' ? 'selected' : ''}>${esc(subOf(it).unit)}</option></select></label>` : ''}
+      <div class="two"><label>Quantity${subOf(it) ? '' : ` (${esc(it.unit)})`}<input name="qty" type="number" inputmode="decimal" step="any" min="0" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}" required></label></div>
       <label>Note (party / reason)<input name="note"></label>`,
     onSubmit: async f => {
-      const q = r3(num(val(f, 'qty'))); if (q <= 0) return 'Quantity daalo.';
-      if (type === 'OUT' && q > it.stock + 1e-9) return `Stock sirf ${fmt(it.stock)} ${it.unit} hai.`;
+      const u = f.elements.u?.value ? subOf(it) : null, typed = r3(num(val(f, 'qty'))), q = u ? r6(typed / u.per) : typed; if (q <= 0) return 'Quantity daalo.';
+      if (type === 'OUT' && q > it.stock + 1e-5) return `Stock sirf ${fmt(it.stock)} ${it.unit}${subOf(it) ? ' (' + fmt(r2(it.stock * subOf(it).per)) + ' ' + subOf(it).unit + ')' : ''} hai.`;
       const sign = type === 'IN' ? 1 : -1, b = F.writeBatch(db);
       b.update(F.doc(db, 'inv_items', id), {stock: F.increment(sign * q)});
-      addTxn(b, {itemId: id, name: it.name, unit: it.unit, qty: sign * q, type, date: val(f, 'date'), note: val(f, 'note').trim().slice(0, 120)});
+      addTxn(b, {itemId: id, name: it.name, unit: u ? u.unit : it.unit, qty: sign * typed, type, date: val(f, 'date'), note: val(f, 'note').trim().slice(0, 120)});
       await b.commit(); toast('✓ ' + (type === 'IN' ? 'IN' : 'OUT') + ' ho gaya');
     }});
 };
 I.adjust = id => {
   const it = item(id);
   openModal({title: 'Physical count — ' + it.name,
-    body: `<p class="muted" style="margin-top:0">App mein: <b>${fmt(it.stock)} ${esc(it.unit)}</b>. Godown mein gin ke asli number daalo.</p><label>Asli stock<input name="qty" type="number" step="any" min="0" required></label>`,
+    body: `<p class="muted" style="margin-top:0">App mein: <b>${fmt(it.stock)} ${esc(it.unit)}</b>${subTxt(it)}. Godown mein gin ke asli number daalo.</p>${subOf(it) ? `<div class="two"><label>Poore ${esc(it.unit)}<input name="qty" type="number" step="any" min="0" required></label><label>+ Khule ${esc(subOf(it).unit)}<input name="loose" type="number" step="any" min="0" placeholder="0"></label></div>` : '<label>Asli stock<input name="qty" type="number" step="any" min="0" required></label>'}`,
     onSubmit: async f => {
-      const real = r3(num(val(f, 'qty'))), diff = r3(real - it.stock); if (!diff) return;
+      const real = r6(num(val(f, 'qty')) + (subOf(it) ? num(val(f, 'loose')) / subOf(it).per : 0)), diff = r6(real - it.stock); if (!diff) return;
       const b = F.writeBatch(db);
       b.update(F.doc(db, 'inv_items', id), {stock: F.increment(diff)});
       addTxn(b, {itemId: id, name: it.name, unit: it.unit, qty: diff, type: 'ADJUST', date: today(), note: 'Physical count'});
@@ -316,15 +338,15 @@ function renderModels(){
   <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
   <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
     <div class="l2"><span>${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
-    ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${fmt(b.qty)} ${esc(it?.unit || '')}`; }).join(' · ')}</div>` : ''}
+    ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${qtyU(it, b.qty)}`; }).join(' · ')}</div>` : ''}
     <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button><button class="sm" onclick="I.readyModal('${m.id}')">Ginti</button>
       ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi model nahi. Jaise "5 kVA Mainline".</div>'}</div>`;
 }
 function bomRow(itemId, qty = ''){
-  const it = item(itemId);
-  return `<div class="bomrow"><input type="hidden" class="bi" value="${esc(itemId)}"><div class="bn"><b>${esc(it?.name || '(hata diya)')}</b>${it?.code ? ` <span class="icode">${esc(it.code)}</span>` : ''}<div class="small muted">Stock: ${fmt(it?.stock || 0)} ${esc(it?.unit || '')}</div></div>
-    <input class="bq" type="number" inputmode="decimal" step="any" min="0" placeholder="kitna" value="${qty}"><span class="small muted bu">${esc(it?.unit || '')}</span><button type="button" class="x" title="Hatao" onclick="this.parentElement.remove();I.bpDraw()">✕</button></div>`;
+  const it = item(itemId), u = subOf(it); if (u && qty !== '') qty = r3(qty * u.per);
+  return `<div class="bomrow"><input type="hidden" class="bi" value="${esc(itemId)}"><div class="bn"><b>${esc(it?.name || '(hata diya)')}</b>${it?.code ? ` <span class="icode">${esc(it.code)}</span>` : ''}<div class="small muted">Stock: ${fmt(it?.stock || 0)} ${esc(it?.unit || '')}${u ? ` · 1 ${esc(it.unit)} = ${fmt(u.per)} ${esc(u.unit)}` : ''}</div></div>
+    <input class="bq" type="number" inputmode="decimal" step="any" min="0" placeholder="kitna" value="${qty}"><span class="small muted bu">${esc(u ? u.unit : it?.unit || '')}</span><button type="button" class="x" title="Hatao" onclick="this.parentElement.remove();I.bpDraw()">✕</button></div>`;
 }
 /* BOM ka material chunna: category chips + search, tap karte hi jud jata hai */
 const BP = {q: '', cat: ''};
@@ -364,7 +386,7 @@ I.modelModal = id => {
       const noQ = [...f.querySelectorAll('.bomrow')].find(r => !(num(r.querySelector('.bq').value) > 0)); if (noQ) { noQ.querySelector('.bq').focus(); return noQ.querySelector('.bn b').textContent + ': 1 piece mein kitna lagta hai, likho. Nahi lagta toh ✕ dabao.'; }
       const merged = {};
       f.querySelectorAll('.bomrow').forEach(r => { const q = num(r.querySelector('.bq').value), iid = r.querySelector('.bi').value; if (q > 0 && iid) merged[iid] = r3((merged[iid] || 0) + q); });
-      const bom = Object.keys(merged).map(k => ({itemId: k, qty: merged[k]}));
+      const bom = Object.keys(merged).map(k => { const u = subOf(item(k)); return u ? {itemId: k, qty: merged[k] / u.per, sq: merged[k]} : {itemId: k, qty: merged[k]}; });
       if (m) { await F.updateDoc(F.doc(db, 'models', m.id), {name, bom}); toast('✓ Saved'); return; }
       const stock = Math.max(0, Math.round(num(val(f, 'stock')))), ref = F.doc(F.collection(db, 'models')), b = F.writeBatch(db);
       b.set(ref, {name, bom, stock, active: true, deleted: false});
@@ -381,12 +403,12 @@ I.produce = id => {
       <div class="two"><label>Kitne bane<input name="qty" type="number" step="1" min="1" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}" required></label></div><label>Note<input name="note"></label>`,
     onSubmit: async f => {
       const q = Math.floor(num(val(f, 'qty'))); if (q <= 0) return 'Quantity daalo.';
-      const short = m.bom.map(b => { const it = item(b.itemId), need = r3(b.qty * q); return (!it || it.stock + 1e-9 < need) ? `${it?.name || '?'}: chahiye ${fmt(need)}, hai ${fmt(it?.stock || 0)}` : null; }).filter(Boolean);
+      const short = m.bom.map(b => { const it = item(b.itemId), need = r6(b.qty * q); return (!it || it.stock + 1e-5 < need) ? `${it?.name || '?'}: chahiye ${qtyU(it, need)}, hai ${qtyU(it, it?.stock || 0)}` : null; }).filter(Boolean);
       if (short.length) return 'Material kam hai:\n' + short.join('\n');
       const date = val(f, 'date'), note = val(f, 'note').trim().slice(0, 120), b = F.writeBatch(db);
-      m.bom.forEach(x => { const it = item(x.itemId), need = r3(x.qty * q);
+      m.bom.forEach(x => { const it = item(x.itemId), need = r6(x.qty * q), u = subOf(it);
         b.update(F.doc(db, 'inv_items', it.id), {stock: F.increment(-need)});
-        addTxn(b, {itemId: it.id, name: it.name, unit: it.unit, qty: -need, type: 'USED', date, note: `${q} × ${m.name}` + (note ? ' — ' + note : '')}); });
+        addTxn(b, {itemId: it.id, name: it.name, unit: u ? u.unit : it.unit, qty: -(u ? r2(need * u.per) : need), type: 'USED', date, note: `${q} × ${m.name}` + (note ? ' — ' + note : '')}); });
       b.update(F.doc(db, 'models', id), {stock: F.increment(q)});
       addTxn(b, {modelId: id, name: m.name, unit: 'pcs', qty: q, type: 'PRODUCED', date, note});
       await b.commit(); toast(`✓ ${q} × ${m.name} ban gaye`);
@@ -443,7 +465,7 @@ function analyze(){
     const need = {};
     for (const t of toMake) { const m = model(t.modelId); if (!m || !m.bom.length) { makeable = false; noBom.push(m ? m.name : '?'); continue; } m.bom.forEach(b => need[b.itemId] = (need[b.itemId] || 0) + b.qty * t.qty); }
     const shortItems = [];
-    for (const id in need) { totalNeed[id] = (totalNeed[id] || 0) + need[id]; const av = raw[id] || 0; if (av + 1e-9 < need[id]) { makeable = false; shortItems.push({id, short: r3(need[id] - Math.max(0, av))}); } }
+    for (const id in need) { totalNeed[id] = (totalNeed[id] || 0) + need[id]; const av = raw[id] || 0; if (av + 1e-5 < need[id]) { makeable = false; shortItems.push({id, short: r6(need[id] - Math.max(0, av))}); } }
     if (makeable) for (const id in need) raw[id] -= need[id];
     result[o.id] = {fromStock, makeable, toMake, shortItems, noBom};
   }
@@ -457,13 +479,13 @@ function statusHtml(o, a){
   const mk = r.toMake.map(t => `${fmt(t.qty)} × ${esc(model(t.modelId)?.name)}`).join(', ');
   if (r.makeable) return `<span class="pill p-info">🛠 Bana sakte ho</span><div class="small muted">Banana hai: ${mk}</div>`;
   return `<span class="pill p-bad">⚠ Material short</span><div class="small muted">Banana hai: ${mk}</div>` +
-    (r.shortItems.length ? '<div class="small">' + r.shortItems.map(x => `${esc(item(x.id)?.name)}: <b>${fmt(x.short)} ${esc(item(x.id)?.unit)}</b> kam`).join('<br>') + '</div>' : '') +
+    (r.shortItems.length ? '<div class="small">' + r.shortItems.map(x => `${esc(item(x.id)?.name)}: <b>${qtyU(item(x.id), x.short)}</b> kam`).join('<br>') + '</div>' : '') +
     (r.noBom.length ? `<div class="small">BOM nahi: ${r.noBom.map(esc).join(', ')}</div>` : '');
 }
 function renderOrders(){
   if (S.tab !== 'inv:orders') return;
   const a = analyze(), done = st.orders.filter(o => o.status !== 'Pending').sort((x, y) => (y.dispatchDate || '').localeCompare(x.dispatchDate || '')).slice(0, 30);
-  const need = Object.keys(a.totalNeed).map(id => { const it = item(id), n = r3(a.totalNeed[id]), h = it ? it.stock : 0; return {it, n, h, short: r3(n - h)}; }).sort((x, y) => y.short - x.short);
+  const need = Object.keys(a.totalNeed).map(id => { const it = item(id), n = r6(a.totalNeed[id]), h = it ? it.stock : 0; return {it, n, h, short: r6(n - h)}; }).sort((x, y) => y.short - x.short);
   const card = o => `<div class="ei"><div class="l1"><b>${esc(o.customer)}</b><span class="small muted">Due: ${esc(o.dueDate || '—')}</span></div>
     <div class="l2"><span>${linesTxt(o)}</span></div>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ''}<div style="margin-top:4px">${statusHtml(o, a)}</div>
     <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button>${isOwner() ? `<button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>` : ''}` : ''}${isOwner() ? `<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`;
@@ -471,7 +493,7 @@ function renderOrders(){
   <div class="bar"><h2>Orders</h2>${isOwner() ? '<button class="primary" onclick="I.orderModal()">+ Naya order</button>' : ''}</div>
   <div class="box"><h3>Pending (${a.pending.length}) — due date ke hisaab se</h3>${a.pending.length ? `<div class="elist">${a.pending.map(card).join('')}</div>` : '<div class="empty">Koi pending order nahi.</div>'}</div>
   <div class="box"><h3>🧮 Pending orders ke liye material</h3>${need.length ? `<table><tr><th>Material</th><th class="num">Chahiye</th><th class="num">Hai</th><th class="num">Kharidna</th></tr>
-    ${need.map(r => `<tr><td>${esc(r.it?.name || '?')}</td><td class="num">${fmt(r.n)} ${esc(r.it?.unit)}</td><td class="num">${fmt(r.h)}</td><td class="num">${r.short > 0 ? `<b class="bad">${fmt(r.short)}</b>` : '<span class="pill p-ok">Enough</span>'}</td></tr>`).join('')}</table>`
+    ${need.map(r => `<tr><td>${esc(r.it?.name || '?')}</td><td class="num">${qtyU(r.it, r.n)}</td><td class="num">${subOf(r.it) ? qtyU(r.it, r.h) : fmt(r.h)}</td><td class="num">${r.short > 0 ? `<b class="bad">${subOf(r.it) ? fmt(Math.ceil(r.short - 1e-6)) + ' ' + esc(r.it.unit) : fmt(r.short)}</b>` : '<span class="pill p-ok">Enough</span>'}</td></tr>`).join('')}</table>`
     : '<div class="empty">Kuch banana nahi hai.</div>'}</div>
   <div class="box"><h3>Dispatched (latest)</h3>${done.length ? `<div class="elist">${done.map(card).join('')}</div>` : '<div class="empty">Abhi koi nahi.</div>'}</div>`;
 }

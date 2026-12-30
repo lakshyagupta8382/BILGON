@@ -3,17 +3,18 @@ import { CONFIG, F, db, $, esc, num, fmt, today, byName, byModel, sizeOf, alive,
 
 const TK = {}; window.TK = TK;
 const DEF_KAAM = ['Winding', 'Assembly', 'Wiring', 'Fitting', 'Testing', 'Painting', 'Packing'];
-const st = {theks: [], jobs: [], models: [], work: [], pays: [], payErr: false, old: null, oldFrom: '', kaam: DEF_KAAM, me: null, filter: 'open', wTh: '', wMonth: today().slice(0, 7)};
+const st = {theks: [], jobs: [], models: [], work: [], pays: [], raw: [], rates: {}, ratesOk: false, payErr: false, old: null, oldFrom: '', kaam: DEF_KAAM, me: null, filter: 'open', wTh: '', wMonth: today().slice(0, 7)};
 const thek = id => st.theks.find(t => t.id === id) || {name: '(thekedar hata diya)'};
 const mine = col => F.query(F.collection(db, col), F.where('loginEmail', '==', myEmail()), F.where('deleted', '==', false));
 
 function watch(after){
-  const need = isOwner() ? ['t', 'j', 'm', 'w', 'o', 'p'] : staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'o', 't', 'p'];
+  const need = isOwner() ? ['t', 'j', 'm', 'w', 'o', 'p', 'r'] : staff() ? ['t', 'j', 'm', 'w', 'o'] : ['j', 'w', 'o', 't', 'p', 'r'];
   const got = {}; const done = k => { got[k] = 1; if (need.every(x => got[x])) after(); };
   F.getDoc(F.doc(db, 'meta', 'th_options')).then(d => { const k = d.exists() && d.data().kaam; if (Array.isArray(k) && k.length) st.kaam = k; done('o'); }).catch(() => done('o'));
   const on = (q, set, k) => S.unsubs.push(F.onSnapshot(q, s => { set(docs(s).filter(alive)); done(k); }, fail));
   if (staff()) {
-    on(F.collection(db, 'thekedars'), v => st.theks = v.sort(byName), 't');
+    S.unsubs.push(F.onSnapshot(F.collection(db, 'thekedars'), s => { st.raw = docs(s); mergeRates(); moveRates(); done('t'); }, fail));
+    if (isOwner()) S.unsubs.push(F.onSnapshot(F.collection(db, 'th_rates'), s => { st.rates = Object.fromEntries(docs(s).map(d => [d.id, d])); st.ratesOk = s.metadata?.fromCache !== true; mergeRates(); moveRates(); done('r'); }, () => { st.rates = {}; st.ratesOk = false; done('r'); }));
     on(F.collection(db, 'th_jobs'), v => st.jobs = v, 'j');
     on(F.collection(db, 'models'), v => st.models = v.sort(byModel), 'm');
     // sirf pichhle ~4 mahine (ya chuna hua mahina) — purani entries roz download na hon, Firebase ki free limit bachi rahe
@@ -22,9 +23,18 @@ function watch(after){
     if (isOwner()) on(F.collection(db, 'th_payments'), v => st.pays = v, 'p');   // advance / payment — sirf owner
   } else { on(mine('th_jobs'), v => st.jobs = v, 'j'); on(mine('th_work'), v => st.work = v, 'w');
     // apni kamai dekhne ke liye: apna rate + apna mila hua paisa (rules sirf apna hi dete hain)
-    S.unsubs.push(F.onSnapshot(F.doc(db, 'thekedars', st.me.id), d => { const x = d.exists() ? {id: d.id, ...d.data()} : null; st.theks = x ? [x] : []; if (x) st.me.catalog = x.catalog || []; done('t'); }, () => done('t')));
+    S.unsubs.push(F.onSnapshot(F.doc(db, 'thekedars', st.me.id), d => { const x = d.exists() ? {id: d.id, ...d.data()} : null; st.raw = x ? [x] : []; mergeRates(); if (x) st.me.catalog = x.catalog || []; done('t'); }, () => done('t')));
+    S.unsubs.push(F.onSnapshot(F.doc(db, 'th_rates', st.me.id), d => { st.rates = d.exists() ? {[st.me.id]: d.data()} : {}; mergeRates(); done('r'); }, () => done('r')));
     S.unsubs.push(F.onSnapshot(F.query(F.collection(db, 'th_payments'), F.where('thekedarId', '==', st.me.id), F.where('deleted', '==', false)), s => { st.pays = docs(s); st.payErr = false; done('p'); }, () => { st.payErr = true; done('p'); }));
   }
+}
+/* ---- rate aur purana baaki alag collection (th_rates) mein: sirf owner + wahi thekedar padh sakta hai, head / store head nahi ---- */
+function mergeRates(){ st.theks = st.raw.filter(alive).map(t => st.rates[t.id] ? {...t, rateHist: st.rates[t.id].rateHist || {}, opening: num(st.rates[t.id].opening)} : t).sort(byName); }
+async function moveRates(){   // pehle rate thekedar ke card mein hi tha: ek baar mein alag taale mein shift
+  if (!isOwner() || !st.ratesOk || st.moving) return;
+  const list = st.raw.filter(t => ('rateHist' in t || 'opening' in t) && !st.rates[t.id]); if (!list.length) return; st.moving = true;
+  try { const b = F.writeBatch(db); list.slice(0, 200).forEach(t => { b.set(F.doc(db, 'th_rates', t.id), {rateHist: t.rateHist || {}, opening: num(t.opening)}); b.update(F.doc(db, 'thekedars', t.id), {rateHist: F.deleteField(), opening: F.deleteField()}); }); await b.commit(); }
+  catch (e) {} finally { st.moving = false; }
 }
 export async function thekedarMe(){
   const d = await F.getDoc(F.doc(db, 'th_logins', myEmail()));
@@ -153,7 +163,9 @@ TK.thModal = id => {
       if (email && st.theks.some(x => x.id !== t?.id && x.loginEmail === email)) return 'Ye login ID kisi aur ka hai.';
       const ref = t ? F.doc(db, 'thekedars', t.id) : F.doc(F.collection(db, 'thekedars'));
       const catalog = t?.catalog || [], rateHist = t?.rateHist || {};
-      await F.setDoc(ref, {name, kaam: val(f, 'kaam').trim(), phone: val(f, 'ph').trim(), loginEmail: email, catalog, rateHist, opening: r2(num(val(f, 'op'))), active: true, deleted: false});
+      const b0 = F.writeBatch(db); b0.set(ref, {name, kaam: val(f, 'kaam').trim(), phone: val(f, 'ph').trim(), loginEmail: email, catalog, active: true, deleted: false});
+      if (st.ratesOk) b0.set(F.doc(db, 'th_rates', ref.id), {rateHist, opening: r2(num(val(f, 'op')))}); else b0.update(ref, {rateHist, opening: r2(num(val(f, 'op')))});
+      await b0.commit();
       if (t?.loginEmail && t.loginEmail !== email) await F.deleteDoc(F.doc(db, 'th_logins', t.loginEmail));
       if (email) await F.setDoc(F.doc(db, 'th_logins', email), {thekedarId: ref.id, name, catalog});
       if (t && t.loginEmail !== email) {   // purane kaam naye login pe dikhte rahein
@@ -273,7 +285,8 @@ TK.catModal = tid => {
         if (last && num(last.rate) === r) return; h.push({from: h.length ? today() : '2000-01-01', rate: r}); rateHist[k] = h; });   // pehla rate purani entries pe bhi
       walk(CE.tree, n => { if (!(n.id in CE.rates) && rateHist[n.id]?.length && curRate({rateHist}, n.id) !== null) { /* rate hataya: aaj se rate nahi */ rateHist[n.id].push({from: today(), rate: null}); } });
       const catalog = CE.tree, b = F.writeBatch(db);
-      b.update(F.doc(db, 'thekedars', tid), {catalog, rateHist});
+      b.update(F.doc(db, 'thekedars', tid), {catalog});
+      if (st.ratesOk) b.set(F.doc(db, 'th_rates', tid), {rateHist, opening: num(t.opening)}); else b.update(F.doc(db, 'thekedars', tid), {rateHist});
       if (t.loginEmail) b.set(F.doc(db, 'th_logins', t.loginEmail), {thekedarId: tid, name: t.name, catalog});   // thekedar ko rate nahi, sirf list
       await b.commit(); toast('✓ Products saved');
     }});

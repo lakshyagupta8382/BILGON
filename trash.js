@@ -57,12 +57,12 @@ T.restore = async (col, id) => {
 };
 async function commitDeletes(refs){ for (let i = 0; i < refs.length; i += 400) { const b = F.writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); } }
 T.purge = (col, id) => confirmType('Hamesha ke liye delete?', '<p>⚠️ Iske baad ye wapas nahi aayega aur app mein iska koi record nahi bachega.</p>', 'Delete forever',
-  async () => { if (!navigator.onLine) throw new Error('Permanent delete ke liye internet chahiye.'); await commitDeletes([F.doc(db, col, id)]); toast('Permanently deleted'); load(); });
+  async () => { if (!navigator.onLine) throw new Error('Permanent delete ke liye internet chahiye.'); await commitDeletes([F.doc(db, col, id)]); if (col === 'thekedars') await F.deleteDoc(F.doc(db, 'th_rates', id)).catch(() => {}); toast('Permanently deleted'); load(); });
 T.purgeAll = () => {
   const total = found.reduce((s, k) => s + k.items.length, 0);
   confirmType('Sab permanently delete?', `<p>⚠️ Recently deleted ki <b>${total}</b> cheezein hamesha ke liye mit jayengi.</p>`, 'Delete forever', async () => {
     if (!navigator.onLine) throw new Error('Permanent delete ke liye internet chahiye.');
-    await commitDeletes(found.flatMap(k => k.items.map(x => F.doc(db, k.col, x.id)))); toast('Sab permanently deleted'); load();
+    await commitDeletes(found.flatMap(k => k.items.map(x => F.doc(db, k.col, x.id)))); await Promise.all(found.find(k => k.col === 'thekedars').items.map(x => F.deleteDoc(F.doc(db, 'th_rates', x.id)).catch(() => {}))); toast('Sab permanently deleted'); load();
   });
 };
 

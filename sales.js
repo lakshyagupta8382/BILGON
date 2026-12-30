@@ -25,6 +25,7 @@ function watch(after){
   sub('sale_payments', d => st.pays = d.filter(alive).sort((a, b) => (b.date || '').localeCompare(a.date || '')));
   sub('models', d => st.models = d.filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byModel));
   sub('inv_items', d => st.items = d.filter(alive));
+  F.getDoc(F.doc(db, 'sale_meta', 'seq')).then(d => { st.seq = d.exists() ? num(d.data().no) : 0; }).catch(() => {});
   F.getDoc(F.doc(db, 'sale_meta', 'costs')).then(d => { st.costs = (d.exists() && d.data().byKey) || {}; after(); }).catch(() => {});
 }
 SL.month = v => { st.month = v || today().slice(0, 7); BILGON.reload(); };
@@ -170,7 +171,7 @@ SL.saleModal = id => {
       let p = st.parties.find(x => lc(x.name) === lc(pname));
       if (!p) { const ref = F.doc(F.collection(db, 'sale_parties')); p = {id: ref.id, name: pname}; b.set(ref, {name: pname, phone: '', city: '', opening: 0, deleted: false, at: F.serverTimestamp()}); }
       const ref = s ? F.doc(db, 'sales', s.id) : F.doc(F.collection(db, 'sales'));
-      const no = s?.no || (Math.max(0, ...st.sales.map(x => num(x.no))) + 1);
+      const no = s?.no || (Math.max(0, num(st.seq), ...st.sales.map(x => num(x.no))) + 1);
       const data = {no, date, partyId: p.id, party: p.name, lines, total, cutStock: cut, note: val(f, 'note').trim().slice(0, 200), deleted: false};
       if (s) b.update(ref, data); else b.set(ref, {...data, at: F.serverTimestamp()});
       for (const mid in delta) if (delta[mid]) {

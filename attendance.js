@@ -44,7 +44,7 @@ function otOf(r, date){
   if (h === null) return sun ? (r.s === 'H' ? sh / 2 : r.s === 'P' ? sh : 0) : num(r.ot);   // time nahi likha: purana haath wala OT
   return sun ? h : Math.max(0, r2(h - sh));
 }
-async function loadSettings(){ try { const d = await getDoc(doc(db, 'meta', 'att_settings')); if (d.exists()) S.set = {...S.set, ...d.data()}; if (S.tab === 'att:day') renderDay(); } catch (e) {} }
+export async function loadSettings(){ try { const d = await getDoc(doc(db, 'meta', 'att_settings')); if (d.exists()) S.set = {...S.set, ...d.data()}; if (S.tab === 'att:day') renderDay(); } catch (e) {} }
 window.settingsModal = () => openModal({title: '⚙ Setting',
   body: `<div class="two"><label>Shift kitne ghante ki<input name="sh" type="number" min="1" max="16" step="0.5" value="${num(S.set.shift) || 8}"></label><label class="ck" style="align-self:end"><input type="checkbox" name="sun" ${S.set.sunOT !== false ? 'checked' : ''}> Ravivar ka kaam = OT</label></div>
     <p class="small muted" style="margin:-4px 0 10px">Shift se zyada kaam apne aap OT. Ravivar ko jitne ghante kaam kiya, sab OT (daily wale ko us din ki dihadi nahi, monthly wale ko Ravivar ki chutti ka paisa milta rehta hai).</p>
@@ -277,7 +277,7 @@ async function fetchMonth(ym){
   };
 }
 /* Daily: rate × (P + ½H).  Monthly: salary ÷ days-in-month × (P + ½H + Off).  OT = hrs × OT rate.  Minus that month's advances. */
-function summary(w, d, ym){
+export function summary(w, d, ym){
   const c = {P:0, H:0, A:0, L:0, O:0, sun:0, ot:0, marked:0, hrs:0, pcs:0, prod:{}, late:0, lateDays:0, job:{}, jobMin:0};
   d.att.forEach(a => {
     if (a.workerId !== w.id) return;

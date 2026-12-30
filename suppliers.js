@@ -125,7 +125,7 @@ function renderReport(){
   const ver = st.entries.filter(e => e.supplierId === sid && e.verified);
   const byItem = {};
   ver.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(e => (byItem[e.productName] = byItem[e.productName] || []).push(e));
-  const year = today().slice(0, 4), yearAmt = st.entries.filter(e => e.supplierId === sid && e.date.startsWith(year)).reduce((x, e) => x + amt(e), 0);
+  const year = today().slice(0, 4), yearAmt = st.entries.filter(e => e.supplierId === sid && !e.carry && e.date.startsWith(year)).reduce((x, e) => x + amt(e), 0);
   const late = st.pos.filter(p => p.supplierId === sid && ['Open', 'Dispatched'].includes(p.status) && p.expected && p.expected < today());
   $('#view').innerHTML = `
   <div class="bar"><h2>Report card</h2>${supPicker('report')}</div>
@@ -232,6 +232,7 @@ function renderEntry(){
   <div class="box" id="recentBox">${recentHtml(recent)}</div>`}`;
 }
 function entryItem(e, acts){
+  if (e.carry) return `<div class="ei"><div class="l1"><b>${esc(e.productName)}</b><b>${rs(amt(e))}</b></div><div class="small muted">${esc(e.date)} tak ka hisaab. Purani entries hata di gayi hain.</div></div>`;
   return `<div class="ei ${e.verified ? '' : 'unv'}"><div class="l1"><b>${esc(e.productName)}</b><b>${rs(amt(e))}</b></div>
     <div class="l2"><span>${fmt(e.qty)} ${esc(e.unit)} × ${rs(e.rate)}${e.verified && num(e.rejQty) ? ` · <span class="bad">reject ${fmt(e.rejQty)}</span>` : ''}</span><span>${esc(e.date)}${e.billNo ? ' · Bill ' + esc(e.billNo) : ''}${e.poId ? ' · PO #' + esc(st.pos.find(p => p.id === e.poId)?.no || '') : ''}</span></div>
     ${e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}

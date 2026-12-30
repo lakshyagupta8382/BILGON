@@ -14,7 +14,7 @@ function watch(after){
   const on = (q, set, k) => S.unsubs.push(F.onSnapshot(q, s => { set(docs(s).filter(alive)); done(k); }, fail));
   if (staff()) {
     S.unsubs.push(F.onSnapshot(F.collection(db, 'thekedars'), s => { st.raw = docs(s); mergeRates(); moveRates(); done('t'); }, fail));
-    if (isOwner()) S.unsubs.push(F.onSnapshot(F.collection(db, 'th_rates'), s => { st.rates = Object.fromEntries(docs(s).map(d => [d.id, d])); st.ratesOk = s.metadata?.fromCache !== true; mergeRates(); moveRates(); done('r'); }, () => { st.rates = {}; st.ratesOk = false; done('r'); }));
+    if (isOwner()) S.unsubs.push(F.onSnapshot(F.collection(db, 'th_rates'), s => { const was = st.rates; st.rates = Object.fromEntries(docs(s).map(d => [d.id, d])); if (Object.keys(was).some(k => num(was[k].opening) !== num(st.rates[k]?.opening))) st.oldFrom = '';   /* purana data hata ho toh dobara gino */ st.ratesOk = s.metadata?.fromCache !== true; mergeRates(); moveRates(); done('r'); }, () => { st.rates = {}; st.ratesOk = false; done('r'); }));
     on(F.collection(db, 'th_jobs'), v => st.jobs = v, 'j');
     on(F.collection(db, 'models'), v => st.models = v.sort(byModel), 'm');
     // sirf pichhle ~4 mahine (ya chuna hua mahina) — purani entries roz download na hon, Firebase ki free limit bachi rahe
@@ -55,7 +55,7 @@ const catOf = tid => (S.role === 'thekedar' ? st.me?.catalog : thek(tid).catalog
 const rateAt = (h, date) => { h = (h || []).slice().sort((a, b) => a.from.localeCompare(b.from)); if (!h.length) return null; let r = h[0].rate; h.forEach(x => { if (x.from <= date) r = x.rate; }); return r === null || r === undefined ? null : num(r); };
 const curRate = (t, key) => { const h = ((t.rateHist || {})[key] || []).slice().sort((a, b) => a.from.localeCompare(b.from)); return h.length && h[h.length - 1].rate !== null ? num(h[h.length - 1].rate) : null; };
 const wMid = w => w.modelId || (w.jobId ? (st.jobs.find(j => j.id === w.jobId) || {}).modelId : '') || '';
-const earn = w => {
+export const earn = w => {
   const t = thek(w.thekedarId), rh = t.rateHist || {};
   for (const k of [...(w.path || [])].reverse()) { const r = rateAt(rh[k], w.date); if (r !== null) return r2(r * num(w.qty)); }
   const r = rateAt(rh[wMid(w)], w.date); return r === null ? null : r2(r * num(w.qty));   // purani entries (model wala rate)
@@ -69,6 +69,7 @@ export async function loadOld(after){
   catch (e) { if (st.oldFrom === from) st.oldFrom = ''; toast('Purana hisaab load nahi hua. Internet dekh ke dobara kholo.', true); return; }
   after();
 }
+export const thekAll = () => st.raw.map(t => st.rates[t.id] ? {...t, rateHist: st.rates[t.id].rateHist, opening: st.rates[t.id].opening} : t), ratesReady = () => st.ratesOk && !st.raw.some(t => ('rateHist' in t || 'opening' in t) && !st.rates[t.id]);
 export const watchTh = after => watch(after), thekList = () => st.theks;
 export function book(tid, before = '', allPaid = false){   // before = 'YYYY-MM-01' → us din se pehle tak ka
   const isTh = S.role === 'thekedar'; if (!isTh && !st.old) return null;

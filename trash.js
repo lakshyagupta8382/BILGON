@@ -1,6 +1,7 @@
 // BILGON — Recently deleted (owner): restore or delete forever, for every module
 import { F, db, $, esc, num, r2, fmt, rs, toast, loading, fail, S, confirmType, docs } from './core.js';
 import { reverseEntry } from './suppliers.js';
+import { CLEAN_TAB } from './clean.js';
 
 const T = {}; window.T = T;
 const KINDS = [
@@ -66,4 +67,4 @@ T.purgeAll = () => {
   });
 };
 
-export const SECTION = {key: 'trash', label: 'Recently deleted', short: true, icon: '🗑', tabs: [{k: 'all', label: 'Recently deleted', roles: ['owner'], open: load}]};
+export const SECTION = {key: 'trash', label: 'Recently deleted', short: true, icon: '🗑', tabs: [{k: 'all', label: 'Recently deleted', roles: ['owner'], open: load}, CLEAN_TAB]};

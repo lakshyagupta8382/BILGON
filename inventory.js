@@ -89,7 +89,7 @@ function renderStock(){
    Koi bhi Excel chalega: app khud column pehchanta hai (naam, unit, category, stock, rate, reorder),
    galat pehchana toh dropdown se badal lo. Pehle preview, phir import. Jo naam pehle se hai uska stock "ginti" ki tarah set hota hai. */
 const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-const loadXLSX = () => window.XLSX ? Promise.resolve(window.XLSX) : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = XLSX_URL; sc.onload = () => ok(window.XLSX); sc.onerror = () => no(new Error('Excel reader load nahi hua — internet check karo.')); document.head.appendChild(sc); });
+export const loadXLSX = () => window.XLSX ? Promise.resolve(window.XLSX) : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = XLSX_URL; sc.onload = () => ok(window.XLSX); sc.onerror = () => no(new Error('Excel reader load nahi hua — internet check karo.')); document.head.appendChild(sc); });
 const FIELDS = [
   ['name', 'Material ka naam *', ['name', 'item', 'item name', 'material', 'material name', 'particular', 'particulars', 'description', 'product', 'saman', 'maal', 'naam', 'item description']],
   ['unit', 'Unit', ['unit', 'uom', 'units', 'ikai', 'unit of measure']],

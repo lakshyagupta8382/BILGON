@@ -312,31 +312,56 @@ I.delItem = async id => {
 function renderModels(){
   if (S.tab !== 'inv:models') return;
   $('#view').innerHTML = `
-  <div class="bar"><h2>Stabilizer Models</h2>${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</div>
+  <div class="bar"><h2>Stabilizer Models</h2><span>${st.models.length ? '<button onclick="I.readyModal()">📦 Ready pieces bharo</button> ' : ''}${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</span></div>
   <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
   <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
     <div class="l2"><span>${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
     ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${fmt(b.qty)} ${esc(it?.unit || '')}`; }).join(' · ')}</div>` : ''}
-    <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button>
+    <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button><button class="sm" onclick="I.readyModal('${m.id}')">Ginti</button>
       ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi model nahi. Jaise "5 kVA Mainline".</div>'}</div>`;
 }
-function bomRow(itemId = '', qty = ''){
-  return `<div class="row bomrow"><select class="bi">${st.items.map(i => `<option value="${i.id}" ${i.id === itemId ? 'selected' : ''}>${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</select>
-    <input class="bq" type="number" step="any" min="0" placeholder="per piece" value="${qty}"><button type="button" class="x" onclick="this.parentElement.remove()">✕</button></div>`;
+function bomRow(itemId, qty = ''){
+  const it = item(itemId);
+  return `<div class="bomrow"><input type="hidden" class="bi" value="${esc(itemId)}"><div class="bn"><b>${esc(it?.name || '(hata diya)')}</b>${it?.code ? ` <span class="icode">${esc(it.code)}</span>` : ''}<div class="small muted">Stock: ${fmt(it?.stock || 0)} ${esc(it?.unit || '')}</div></div>
+    <input class="bq" type="number" inputmode="decimal" step="any" min="0" placeholder="kitna" value="${qty}"><span class="small muted bu">${esc(it?.unit || '')}</span><button type="button" class="x" title="Hatao" onclick="this.parentElement.remove();I.bpDraw()">✕</button></div>`;
 }
-I.addBom = () => $('#bomRows').insertAdjacentHTML('beforeend', bomRow());
+/* BOM ka material chunna: category chips + search, tap karte hi jud jata hai */
+const BP = {q: '', cat: ''};
+const bomIds = () => [...document.querySelectorAll('#bomRows .bi')].map(x => x.value);
+I.bpCat = k => { BP.cat = BP.cat === k ? '' : k; I.bpDraw(); };
+I.bpQ = v => { BP.q = v; I.bpDraw(); };
+const bpList = () => { const w = BP.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return st.items.filter(i => (!BP.cat || (i.cat || 'Baaki') === BP.cat) && w.every(x => `${i.name} ${i.code || ''} ${i.cat || ''} ${i.rack || ''}`.toLowerCase().includes(x))).sort((a, b) => cmpNat(a.name, b.name)); };
+I.bpDraw = () => {
+  const box = $('#bpBox'); if (!box) return;
+  const used = new Set(bomIds()), n = {}; st.items.forEach(i => { const c = i.cat || 'Baaki'; n[c] = (n[c] || 0) + 1; });
+  const list = bpList(), show = list.slice(0, 60), cats = Object.keys(n).sort(cmpNat), sc = $('#bpBox .fchips')?.scrollLeft || 0;
+  if (!used.size) $('#bomEmpty').hidden = false; else $('#bomEmpty').hidden = true;
+  box.innerHTML = `<div class="fchips"><button type="button" class="fchip ${BP.cat ? '' : 'on'}" data-c="">Sab <span>${st.items.length}</span></button>${cats.map(c => `<button type="button" class="fchip ${BP.cat === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)} <span>${n[c]}</span></button>`).join('')}</div>
+    <div class="bplist">${show.map(i => `<button type="button" class="bpi ${used.has(i.id) ? 'on' : ''}" data-i="${i.id}"><span>${i.code ? `<span class="icode">${esc(i.code)}</span> ` : ''}${esc(i.name)}</span><span class="small muted">${used.has(i.id) ? '✓ juda hai' : fmt(i.stock) + ' ' + esc(i.unit)}</span></button>`).join('') || '<div class="empty small">Kuch nahi mila. Search ya category badlo.</div>'}
+    ${list.length > show.length ? `<div class="small muted" style="padding:8px">Aur ${list.length - show.length} hain. Search karke chhota karo.</div>` : ''}</div>`;
+  const ch = box.querySelector('.fchips'); ch.scrollLeft = sc;
+  box.querySelectorAll('[data-c]').forEach(b => b.onclick = () => b.dataset.c ? I.bpCat(b.dataset.c) : (BP.cat = '', I.bpDraw()));
+  box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const top = box.querySelector('.bplist').scrollTop; I.addBom(b.dataset.i); box.querySelector('.bplist').scrollTop = top; });
+};
+I.addBom = id => {
+  if (!bomIds().includes(id)) { $('#bomRows').insertAdjacentHTML('beforeend', bomRow(id)); I.bpDraw(); }
+  const r = [...document.querySelectorAll('#bomRows .bomrow')].find(x => x.querySelector('.bi').value === id); r.querySelector('.bq').focus();
+};
 I.modelModal = id => {
   const m = id ? model(id) : null;
   openModal({title: m ? 'Edit — ' + m.name : 'Naya stabilizer model',
     body: `<label>Model ka naam<input name="nm" required value="${esc(m?.name)}" placeholder="e.g. 5 kVA Mainline / 1-300 Amp Dimmer"></label>
       ${m ? '' : '<label>Abhi kitne ready pieces hain<input name="stock" type="number" step="1" min="0" value="0"></label>'}
       <b>BOM — 1 piece mein kitna material</b>
-      ${st.items.length ? `<div id="bomRows" style="margin-top:6px">${m && m.bom.length ? m.bom.map(b => bomRow(b.itemId, b.qty)).join('') : bomRow()}</div><button type="button" class="sm" onclick="I.addBom()">+ Material</button>`
+      ${st.items.length ? `<div id="bomRows" style="margin-top:6px">${m ? m.bom.map(b => bomRow(b.itemId, b.qty)).join('') : ''}</div><div id="bomEmpty" class="small muted" style="padding:6px 0">Abhi koi material nahi. Neeche se chuno.</div>
+        <div class="bp"><input id="bpQ" placeholder="🔍 Material dhoondo: naam ya code" autocomplete="off" oninput="I.bpQ(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();const b=document.querySelector('#bpBox .bpi:not(.on)');if(b&&this.value)b.click()}"><div id="bpBox"></div></div>`
         : '<p class="small muted">Pehle Stock tab mein raw material daalo, phir BOM ban payega. Model abhi bhi save ho jayega.</p>'}`,
     onSubmit: async f => {
       const name = val(f, 'nm').trim().slice(0, 60); if (!name) return 'Naam daalo.';
       if (st.models.some(x => x.id !== m?.id && x.name.toLowerCase() === name.toLowerCase())) return 'Ye model pehle se hai.';
+      const noQ = [...f.querySelectorAll('.bomrow')].find(r => !(num(r.querySelector('.bq').value) > 0)); if (noQ) { noQ.querySelector('.bq').focus(); return noQ.querySelector('.bn b').textContent + ': 1 piece mein kitna lagta hai, likho. Nahi lagta toh ✕ dabao.'; }
       const merged = {};
       f.querySelectorAll('.bomrow').forEach(r => { const q = num(r.querySelector('.bq').value), iid = r.querySelector('.bi').value; if (q > 0 && iid) merged[iid] = r3((merged[iid] || 0) + q); });
       const bom = Object.keys(merged).map(k => ({itemId: k, qty: merged[k]}));
@@ -346,6 +371,7 @@ I.modelModal = id => {
       if (stock) addTxn(b, {modelId: ref.id, name, unit: 'pcs', qty: stock, type: 'OPENING', date: today(), note: 'Starting ready stock'});
       await b.commit(); toast('✓ Saved');
     }});
+  BP.q = ''; BP.cat = ''; I.bpDraw();
 };
 I.produce = id => {
   const m = model(id); if (!m.bom.length) { toast('Pehle is model ka BOM daalo (Edit / BOM).', true); return; }
@@ -377,6 +403,25 @@ I.sell = id => {
       b.update(F.doc(db, 'models', id), {stock: F.increment(-q)});
       addTxn(b, {modelId: id, name: m.name, unit: 'pcs', qty: -q, type: 'SOLD', date: val(f, 'date'), note: val(f, 'note').trim().slice(0, 120)});
       await b.commit(); toast('✓ OUT ho gaya');
+    }});
+};
+/* Ready pieces ki ginti: pehle se bana hua maal daalo ya galat number theek karo. Raw material nahi katta. */
+I.readyModal = id => {
+  const list = (id ? [model(id)] : st.models.filter(m => m.active !== false)), was = Object.fromEntries(list.map(m => [m.id, m.stock]));
+  openModal({title: '📦 Ready pieces ki ginti',
+    body: `<p class="small muted" style="margin-top:0">Godown mein gin ke <b>asli kul number</b> likho. Isse raw material nahi katega. Khaali chhodoge toh wo model nahi badlega.</p>
+      ${list.map(m => `<div class="rdy"><div><b>${esc(m.name)}</b><div class="small muted">Abhi app mein: ${fmt(m.stock)}</div></div><input data-mid="${m.id}" type="number" step="1" min="0" inputmode="numeric" placeholder="Kitne hain"></div>`).join('')}`,
+    onSubmit: async f => {
+      const ch = [];
+      for (const i of f.querySelectorAll('input[data-mid]')) { if (i.value.trim() === '') continue; const v = Number(i.value), m = model(i.dataset.mid); if (!Number.isInteger(v) || v < 0) return m.name + ': poora number likho.'; if (v !== m.stock) ch.push([m, v]); }
+      if (!ch.length) return 'Koi number nahi badla.';
+      if (ch.some(([m]) => m.stock !== was[m.id])) return 'Is beech stock badal gaya. Band karke dobara kholo.';
+      for (let k = 0; k < ch.length; k += 200) {
+        const b = F.writeBatch(db);
+        ch.slice(k, k + 200).forEach(([m, v]) => { const diff = v - m.stock; b.update(F.doc(db, 'models', m.id), {stock: F.increment(diff)}); addTxn(b, {modelId: m.id, name: m.name, unit: 'pcs', qty: diff, type: 'ADJUST', date: today(), note: 'Ready pieces ki ginti'}); });
+        await b.commit();
+      }
+      toast(`✓ ${ch.length} model ke ready pieces update hue`);
     }});
 };
 I.toggleModel = async id => { try { await F.updateDoc(F.doc(db, 'models', id), {active: model(id).active === false}); } catch (e) { toast(e.message, true); } };

@@ -92,16 +92,14 @@ function renderDay(){
   const ws = S.workers, recs = S.records;
   const cnt = {P:0, H:0, A:0, L:0, O:0, none:0};
   ws.forEach(w => { const r = recs[w.id]; r && r.s ? cnt[r.s]++ : cnt.none++; });
-  const byModel = {}; let totalPcs = 0, totalHrs = 0;
-  ws.forEach(w => { const r = recs[w.id]; (r && r.prod || []).forEach(x => { byModel[x.m] = (byModel[x.m] || 0) + num(x.q); totalPcs += num(x.q); }); totalHrs += hours(r) || 0; });
+  let totalHrs = 0; ws.forEach(w => { totalHrs += hours(recs[w.id]) || 0; });
   const lateN = ws.filter(w => lunchLate(recs[w.id]) > 0).length, outN = ws.filter(w => { const r = recs[w.id]; return r && r.lo && !r.li; }).length;
   $('#view').innerHTML = `
   <div class="datebar"><button onclick="shiftDay(-1)">◀</button>
     <input type="date" value="${S.date}" ${S.role === 'head' ? `min="${headMin()}" max="${today()}"` : ''} onchange="pickDate(this.value)">
     <button onclick="shiftDay(1)">▶</button><b>${DAYS[parse(S.date).getDay()]}</b></div>
   <div class="counts"><span>✅ P ${cnt.P}</span><span>🌗 H ${cnt.H}</span><span>❌ A ${cnt.A}</span><span>🟣 L ${cnt.L}</span><span>Off ${cnt.O}</span><span class="muted">Baaki ${cnt.none}</span></div>
-  <div class="daysum"><div><b>${fmt(totalPcs)}</b><span>Aaj ke pieces</span></div><div><b>${fmt(totalHrs)} h</b><span>Total ghante</span></div>
-    <div class="dm">${Object.keys(byModel).length ? Object.keys(byModel).map(m => `<span>${esc(modelName(m))}: <b>${fmt(byModel[m])}</b></span>`).join('') : '<span class="muted">Abhi koi production entry nahi</span>'}</div></div>
+  <div class="daysum"><div><b>${fmt(totalHrs)} h</b><span>Total ghante</span></div></div>
   <div class="lunchbar"><span>⏱ Shift <b>${fmt(num(S.set.shift) || 8)} h</b>${isSun(S.date) && S.set.sunOT !== false ? ' · <b class="warn">Ravivar: sab OT</b>' : ''} · 🍱 Lunch: <b>${num(S.set.lunchMins)} min</b>${lateN ? ` · <span class="bad">⚠ ${lateN} late aaye</span>` : ''}${outN ? ` · ${outN} abhi lunch pe` : ''}</span>${S.role === 'owner' ? '<button class="sm" onclick="settingsModal()">⚙ Setting</button>' : ''}</div>
   ${ws.length ? `<div class="two"><button class="primary wide" onclick="markAll()">✔ Baaki sab Present</button><button class="wide" onclick="lunchAll()">🍱 Sab lunch gaye</button></div>` + ws.map(w => card(w, recs[w.id] || {})).join('')
     : `<div class="empty">Koi worker nahi. ${S.role === 'owner' ? 'Workers tab mein add karo.' : 'Owner se workers add karwao.'}</div>`}`;
@@ -109,8 +107,8 @@ function renderDay(){
 document.addEventListener('focusout', () => setTimeout(() => { if (deferred && !typing()) { deferred = false; renderDay(); } }, 60));
 
 function card(w, r){
-  const h = hours(r), p = r.prod || [], ot = otOf(r, S.date);
-  const st = (r.s || r.in || p.length) ? (S.pending[w.id] ? '<span class="sv pend">⏳ sync baaki</span>' : '<span class="sv">✓ saved</span>') : '';
+  const h = hours(r), ot = otOf(r, S.date);
+  const st = (r.s || r.in || (r.jobs || []).length) ? (S.pending[w.id] ? '<span class="sv pend">⏳ sync baaki</span>' : '<span class="sv">✓ saved</span>') : '';
   const hc = S.role === 'owner' ? (S.dayLog || []).filter(l => l.workerId === w.id && l.by === 'head' && l.from && l.field !== 's').length : 0;
   return `<div class="wcard"><div class="wtop"><div><b>${esc(w.name)}</b>${hc ? ` <span class="chg" onclick="BILGON.open('att:log')">✎ Head ne ${hc} baar time badla</span>` : ''}<div class="small muted">${esc(w.role || '')}${S.role === 'owner' && r.by ? ' · by ' + esc(r.by) : ''}</div></div>${st}</div>
   <div class="seg">${['P','H','A','L','O'].map(s => `<button class="${s} ${r.s === s ? 'on' : ''}" onclick="mark('${w.id}','${s}')">${s === 'O' ? 'Off' : s}</button>`).join('')}</div>
@@ -124,7 +122,6 @@ function card(w, r){
     <div class="tbox"><span>Lunch se aaya</span><input type="time" value="${esc(r.li || '')}" onchange="setTime('${w.id}','li',this.value)"><button class="sm" onclick="stamp('${w.id}','li')">Abhi</button></div>
     ${lunchBadge(r)}
   </div>` : ''}
-  <div class="prodline" onclick="prodModal('${w.id}')"><div>🔧 ${p.length ? `<b>${fmt(pcs(r))} pcs</b> <span class="small muted">${p.map(x => `${esc(modelName(x.m))} ×${fmt(x.q)}`).join(', ')}</span>` : '<span class="muted">Production: kuch nahi</span>'}</div><button class="sm">${p.length ? 'Edit' : '+ Pieces'}</button></div>
   ${jobLine(w, r)}
   <details ${S.open[w.id] ? 'open' : ''} ontoggle="S.open['${w.id}']=this.open"><summary>Note ${r.note ? '✎' : ''}</summary><div class="more">
     <label class="full2">Note<input id="nt${w.id}" value="${esc(r.note || '')}"></label>
@@ -241,25 +238,6 @@ window.jobNow = (wid, i) => {
   const n = {...c, jobs: js}; if (!c.s) { n.s = 'P'; n.in = c.in || t; }
   S.how = 'abhi'; $('#dlg').close(); bg(writeRec(wid, n)); toast('▶ ' + (S.workers.find(w => w.id === wid)?.name || '') + ': ' + k + ' ' + t + ' se');
 };
-function prodRow(m = '', q = ''){
-  const ms = S.models.filter(x => x.active !== false || x.id === m);
-  return `<div class="row prow"><select class="pm">${ms.map(x => `<option value="${x.id}" ${x.id === m ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-    <input class="pq" type="number" inputmode="numeric" min="0" step="1" placeholder="pcs" value="${q}"><button type="button" class="x" onclick="this.parentElement.remove()">✕</button></div>`;
-}
-window.addProdRow = () => document.getElementById('pRows').insertAdjacentHTML('beforeend', prodRow());
-window.prodModal = wid => {
-  if (!S.models.some(m => m.active !== false)) { toast(S.role === 'owner' ? 'Pehle Inventory → Models mein model jodo.' : 'Owner se pehle models add karwao.', true); return; }
-  const w = S.workers.find(x => x.id === wid), c = cur(wid), p = c.prod || [];
-  openModal({title: '🔧 ' + w.name + ' — ' + S.date, ok: 'Save',
-    body: `<p class="small muted" style="margin-top:0">Is worker ne aaj kis model ke kitne pieces banaye?</p>
-      <div id="pRows">${p.length ? p.map(x => prodRow(x.m, x.q)).join('') : prodRow()}</div>
-      <button type="button" class="sm" onclick="addProdRow()">+ Aur model</button>`,
-    onSubmit: async f => {
-      const merged = {};
-      f.querySelectorAll('.prow').forEach(r => { const m = r.querySelector('.pm').value, q = Math.round(num(r.querySelector('.pq').value)); if (m && q > 0) merged[m] = (merged[m] || 0) + q; });
-      bg(writeRec(wid, {...cur(wid), prod: Object.keys(merged).map(m => ({m, q: merged[m]}))}));
-    }});
-};
 
 /* ================= OWNER: REPORT & SALARY ================= */
 async function fetchMonth(ym){
@@ -328,10 +306,6 @@ function renderMonth(){
   const rows = d.workers.slice().sort(byName).map(w => ({w, s: summary(w, d, ym)})).filter(r => r.w.active !== false || r.s.marked);
   const t = rows.reduce((a, r) => ({g: a.g + r.s.base + r.s.otPay, adv: a.adv + r.s.adv + r.s.cut, net: a.net + r.s.net}), {g: 0, adv: 0, net: 0});
   const recOf = (wid, date) => d.att.find(a => a.workerId === wid && a.date === date);
-  const usedModels = S.models.filter(m => rows.some(r => r.s.prod[m.id]));
-  d.att.forEach(a => (a.prod || []).forEach(x => { if (!usedModels.some(m => m.id === x.m)) usedModels.push({id: x.m, name: modelName(x.m)}); }));
-  const mTot = {}; rows.forEach(r => Object.keys(r.s.prod).forEach(m => mTot[m] = (mTot[m] || 0) + r.s.prod[m]));
-  const allPcs = Object.values(mTot).reduce((a, b) => a + b, 0);
   $('#view').innerHTML = `
   <div class="bar"><h2>Report & Salary</h2><input type="month" value="${ym}" onchange="loadMonth(this.value)"></div>
   <div class="tot3"><div><b>${rs(t.g)}</b><span>Total salary</span></div><div><b>${rs(t.adv)}</b><span>Advance + late kata</span></div><div><b>${rs(t.net)}</b><span>Dena hai</span></div></div>
@@ -341,15 +315,9 @@ function renderMonth(){
       <td class="num">${s.P}${s.sun ? `<div class="small">+${s.sun} Ravi</div>` : ''}</td><td class="num">${s.H}</td><td class="num">${s.A}</td><td class="num">${s.L}</td><td class="num">${s.O}</td><td class="num">${fmt(s.hrs)}</td><td class="num">${fmt(s.ot)}</td><td class="num ${s.late ? 'bad' : ''}">${s.late ? hm(s.late) + '<div class="small">' + s.lateDays + ' din</div>' : '—'}</td>
       <td class="num">${rs(s.base)}</td><td class="num">${rs(s.otPay)}</td><td class="num bad">${s.adv ? '−' + rs(s.adv) : '—'}</td>${num(S.set.lunchCut) ? `<td class="num bad">${s.cut ? '−' + rs(s.cut) : '—'}</td>` : ''}<td class="num"><b>${rs(s.net)}</b></td></tr>`).join('')}
   </table><p class="small muted">Daily: rate × (P + ½H). Monthly: salary ÷ ${daysInMonth(ym)} × (P + ½H + Off); Absent aur Leave katte hain. OT apne aap: ${fmt(num(S.set.shift) || 8)} ghante se zyada kaam${S.set.sunOT !== false ? ', aur Ravivar ka saara kaam' : ''} ("+ Ravi" = Ravivar ko aaya). OT ₹ = OT ghante × OT rate. Ghante = Aaya se Gaya tak, lunch ka time hata ke. Lunch late = lunch ${num(S.set.lunchMins)} min se jitna zyada liya${num(S.set.lunchCut) ? ` (₹${num(S.set.lunchCut)} per ghanta kata)` : ' (sirf dikhaya, kata nahi)'}.</p>` : '<div class="empty">Koi data nahi.</div>'}</div>
-  <div class="box"><h3>🔧 Production — ${monthLabel(ym)} (total ${fmt(allPcs)} pcs)</h3>${usedModels.length ? `<table>
-    <tr><th>Worker</th>${usedModels.map(m => `<th class="num">${esc(m.name)}</th>`).join('')}<th class="num">Total</th><th class="num">Pcs / ghanta</th></tr>
-    ${rows.filter(r => r.s.pcs).sort((a, b) => b.s.pcs - a.s.pcs).map(({w, s}) => `<tr><td><b>${esc(w.name)}</b></td>${usedModels.map(m => `<td class="num">${s.prod[m.id] ? fmt(s.prod[m.id]) : '—'}</td>`).join('')}
-      <td class="num"><b>${fmt(s.pcs)}</b></td><td class="num">${s.hrs ? fmt(r2(s.pcs / s.hrs)) : '—'}</td></tr>`).join('')}
-    <tr><td><b>Total</b></td>${usedModels.map(m => `<td class="num"><b>${fmt(mTot[m.id] || 0)}</b></td>`).join('')}<td class="num"><b>${fmt(allPcs)}</b></td><td></td></tr>
-  </table><p class="small muted">Sabse zyada pieces wala worker upar hai.</p>` : '<div class="empty">Is mahine koi production entry nahi.</div>'}</div>
   ${jobBox(rows, ym)}
   ${rows.length ? `<div class="box"><h3>Register</h3><table class="grid"><tr><th class="nm">Worker</th>${dates.map(x => `<th>${+x.slice(8)}<br>${DAYS[parse(x).getDay()][0]}</th>`).join('')}</tr>
-    ${rows.map(({w}) => `<tr><td class="nm">${esc(w.name)}</td>${dates.map(x => { const r = recOf(w.id, x), s = r && r.s; return `<td class="${s ? 'c-' + s : ''}${lunchLate(r) ? ' lt' : ''}" title="${r && hours(r) ? hours(r) + 'h' : ''}${r && pcs(r) ? ' · ' + pcs(r) + ' pcs' : ''}">${s === 'O' ? '–' : (s || '')}</td>`; }).join('')}</tr>`).join('')}
+    ${rows.map(({w}) => `<tr><td class="nm">${esc(w.name)}</td>${dates.map(x => { const r = recOf(w.id, x), s = r && r.s; return `<td class="${s ? 'c-' + s : ''}${lunchLate(r) ? ' lt' : ''}" title="${r && hours(r) ? hours(r) + 'h' : ''}">${s === 'O' ? '–' : (s || '')}</td>`; }).join('')}</tr>`).join('')}
   </table></div>` : ''}`;
 }
 

@@ -18,9 +18,9 @@ async function scan(ym){
   const old = async (col, f = 'date', v = cut) => docs(await F.getDocs(F.query(F.collection(db, col), F.where(f, '<', v)))).filter(x => x[f]);
   const all = async col => docs(await F.getDocs(F.collection(db, col)));
   await loadSettings();
-  const [att, adv, sal, log, workers, pay, work, thPay, jobs, tx, sups, ent, sPay, pos, parties, sales, got, ords] = await Promise.all([
+  const [att, adv, sal, log, workers, pay, work, thPay, jobs, tx, sups, ent, sPay, pos, parties, sales, got, ords, plog, pord] = await Promise.all([
     old('attendance'), old('advances'), old('sal_paid', 'ym', ym), old('att_log'), all('workers'), all('pay'), old('th_work'), old('th_payments'), all('th_jobs'), old('inv_txns'),
-    all('suppliers'), old('sp_entries'), old('sp_payments'), all('sp_pos'), all('sale_parties'), old('sales'), old('sale_payments'), old('inv_orders', 'dispatchDate')]);
+    all('suppliers'), old('sp_entries'), old('sp_payments'), all('sp_pos'), all('sale_parties'), old('sales'), old('sale_payments'), old('inv_orders', 'dispatchDate'), old('prod_log').catch(() => []), old('prod_orders').catch(() => [])]);
   const P = {}, D = (col, x, roll) => ({col, id: x.id, x, roll});
 
   // workers
@@ -47,9 +47,12 @@ async function scan(ym){
     info: `${cnt(thD, 'th_work')} entry · ${cnt(thD, 'th_payments')} payment · ${cnt(thD, 'th_jobs')} poora kaam`, warn: noRate ? `${fmt(noRate)} pieces ka rate nahi laga, wo entries nahi hatengi. Pehle 🛠 Products mein rate daalo.` : ''};
 
   // stock history
-  P.stock = {icon: '📦', label: 'Stock ki purani history (IN / OUT / Produce)', docs: tx.map(x => D('inv_txns', x)), info: `${fmt(tx.length)} entry`, note: 'Abhi ka stock aur ready pieces bilkul nahi badlenge, sirf purana record hatega.'};
+  P.stock = {icon: '📦', label: 'Stock ki purani history (IN / OUT / Kharab / Produce)', docs: tx.map(x => D('inv_txns', x)), info: `${fmt(tx.length)} entry`, note: 'Abhi ka stock aur ready pieces bilkul nahi badlenge, sirf purana record hatega.'};
   P.order = {icon: '🚚', label: 'Customer orders jo dispatch ho gaye', docs: ords.filter(o => o.status === 'Dispatched').map(x => D('inv_orders', x)), note: 'Pending orders nahi hatenge.'};
   P.order.info = `${fmt(P.order.docs.length)} order`;
+
+  const po2 = pord.filter(o => !alive(o) || o.status !== 'Open' || num(o.done) >= num(o.qty)), pl2 = plog.filter(l => !alive(l) || l.stocked), nj = plog.length - pl2.length;
+  P.prod = {icon: '🏭', label: 'Production: bana hua maal aur poore order', docs: [...pl2.map(x => D('prod_log', x)), ...po2.map(x => D('prod_orders', x))], info: `${fmt(pl2.length)} entry · ${fmt(po2.length)} order`, note: 'Stock aur ready pieces nahi badlenge.', warn: nj ? `${nj} entry Final Goods mein nahi gayi, wo nahi hategi.` : ''};
 
   // supplier: maal − payment ek "Purana baaki" line ban jata hai
   const SU = Object.fromEntries(sups.map(s => [s.id, s])), sOk = x => !SU[x.supplierId] || alive(SU[x.supplierId]), posOut = pos.filter(p => p.date < cut && (!alive(p) || !['Open', 'Dispatched'].includes(p.status))), out = new Set(posOut.map(p => p.id)), PO = new Set(pos.filter(alive).map(p => p.id));
@@ -105,7 +108,7 @@ function draw(){
     <button class="wide ${okB ? '' : 'primary'}" ${n ? '' : 'disabled'} onclick="CL.backup()">${okB ? '✓ Excel nikal gayi (dobara nikalo)' : '⬇ Excel download karo'}</button>
     <button class="wide danger" style="margin-top:8px" ${n && okB ? '' : 'disabled'} onclick="CL.go()">🧹 ${n ? fmt(n) + ' entries hamesha ke liye hatao' : 'Upar se kuch chuno'}</button></div>`;
 }
-const SHEET = {attendance: 'Hazri', advances: 'Worker advance', sal_paid: 'Salary di', att_log: 'Hazri badlav', th_work: 'Thekedar kaam', th_payments: 'Thekedar payment', th_jobs: 'Thekedar order', inv_txns: 'Stock history', inv_orders: 'Orders', sp_entries: 'Supplier maal', sp_payments: 'Supplier payment', sp_pos: 'PO', sales: 'Bills', sale_payments: 'Party payment'};
+const SHEET = {attendance: 'Hazri', advances: 'Worker advance', sal_paid: 'Salary di', att_log: 'Hazri badlav', th_work: 'Thekedar kaam', th_payments: 'Thekedar payment', th_jobs: 'Thekedar order', inv_txns: 'Stock history', inv_orders: 'Orders', sp_entries: 'Supplier maal', sp_payments: 'Supplier payment', sp_pos: 'PO', prod_log: 'Production', prod_orders: 'Production order', sales: 'Bills', sale_payments: 'Party payment'};
 CL.backup = async () => {
   try {
     const X = await loadXLSX(), wb = X.utils.book_new(), by = {}, names = {};

@@ -95,7 +95,7 @@ function saleCard(s){
   const paidNow = st.pays.filter(x => x.saleId === s.id).reduce((a, x) => a + num(x.amount), 0);
   return `<div class="ei"><div class="l1"><b>#${s.no || '—'} · ${esc(s.party)}</b><b>${rs(s.total)}</b></div>
     <div class="small muted">${esc(s.date)} · ${(s.lines || []).map(l => `${esc((model(l.modelId)?.name) || l.name)} × ${fmt(l.qty)} @ ${rs(l.rate)}`).join(' · ')}</div>
-    <div class="small">${s.cutStock ? '<span class="pill p-grey">Ready stock se ghata</span> ' : ''}${paidNow ? `<span class="pill p-ok">${rs(paidNow)} us waqt mila</span> ` : ''}${s.note ? `<span class="muted">${esc(s.note)}</span>` : ''}</div>
+    <div class="small">${s.cutStock ? '<span class="pill p-grey">Final Goods se ghata</span> ' : ''}${paidNow ? `<span class="pill p-ok">${rs(paidNow)} us waqt mila</span> ` : ''}${s.note ? `<span class="muted">${esc(s.note)}</span>` : ''}</div>
     <div class="acts"><button class="sm" onclick="SL.saleModal('${s.id}')">Edit</button><button class="sm" onclick="SL.printBill('${s.id}')">🖨 Bill</button><button class="sm danger" onclick="SL.delSale('${s.id}')">Delete</button></div></div>`;
 }
 function renderList(){
@@ -148,7 +148,7 @@ SL.saleModal = id => {
       <div class="ledger" style="margin-top:10px"><div class="tot"><span>Bill total</span><b id="slTot">${rs(s?.total || 0)}</b></div></div>
       <div class="two"><label>Abhi kitna paisa mila (₹)<input name="paid" type="number" min="0" step="0.01" value="${paidNow ? num(paidNow.amount) : ''}" placeholder="0 = poora udhaar"></label>
         <label>Kaise mila<select name="mode">${MODES.map(m => `<option ${paidNow?.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label></div>
-      <label class="tick"><input type="checkbox" name="cut" ${s ? (s.cutStock ? 'checked' : '') : 'checked'}> Ready stock se ghatao (sirf jo Models list mein hain)</label>
+      <label class="tick"><input type="checkbox" name="cut" ${s ? (s.cutStock ? 'checked' : '') : 'checked'}> Final Goods se ghatao (sirf jo Models list mein hain)</label>
       <label>Note<input name="note" maxlength="200" value="${esc(s?.note || '')}" placeholder="Gaadi no., challan no., kuch bhi"></label>`,
     onSubmit: async f => {
       const pname = val(f, 'party').trim().slice(0, 80), date = val(f, 'date');

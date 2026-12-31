@@ -72,14 +72,14 @@ function renderStock(){
   $('#view').innerHTML = `
   <div class="bar"><h2>Raw Material Stock</h2><span>${boss ? '<button onclick="I.catModal()">🗂 Categories</button> <button onclick="I.importModal()">⬆ Excel se import</button> ' : ''}${own ? '<button class="primary" onclick="I.itemModal()">+ Naya material</button>' : ''}</span></div>
   <div class="kpis"><div><b>${st.items.length}</b><span>Materials</span></div><div><b class="${low.length ? 'bad' : ''}">${low.length}</b><span>Reorder level pe / khatam</span></div>
-    ${boss ? `<div><b>${rs(total)}</b><span>Stock ki value (last rate se)</span></div>` : ''}<div><b>${fmt(st.models.reduce((s, m) => s + m.stock, 0))}</b><span>Ready stabilizers</span></div></div>
+    ${boss ? `<div><b>${rs(total)}</b><span>Stock ki value (last rate se)</span></div>` : ''}<div><b>${fmt(st.models.reduce((s, m) => s + m.stock, 0))}</b><span>Final goods (ready)</span></div></div>
   ${low.length && own ? `<div class="alert r" onclick="BILGON.open('inv:reorder')"><span class="ic">🛒</span><div><b>${low.length} material reorder level pe hain</b><span class="small muted">Kharidne ki list dekho →</span></div></div>` : ''}
   <div class="ifilt"><input id="iq" placeholder="🔍 Naam, code ya rack se dhoondo…" value="${esc(st.iq)}" oninput="I.isearch(this.value)">
     <select onchange="I.isort(this.value)" title="Sort">${Object.keys(SORTS).filter(k => k !== 'value' || boss).map(k => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>↕ ${SORTS[k]}</option>`).join('')}</select></div>
   <div class="fchips">${chip('', 'Sab', st.items.length)}${Object.keys(allCats).sort(cmpNat).map(c => chip(c, esc(c), allCats[c])).join('')}${low.length ? chip('__low', '⚠ Kam stock', low.length, 'lowc') : ''}</div>
   ${gorder.length ? gorder.map(c => `<div class="box"><h3>${esc(c)} <span class="chip">${cats[c].length}</span></h3><div class="elist">${cats[c].map(i => `<div class="ei ${isLow(i) ? 'lowi' : ''}"><div class="l1"><b>${i.code ? `<span class="icode">${esc(i.code)}</span> ` : ''}${esc(i.name)}${i.rack ? ` <span class="irack">📍 ${esc(i.rack)}</span>` : ''}</b><b>${fmt(i.stock)} ${esc(i.unit)}${subTxt(i)}</b></div>
     <div class="l2"><span>${i.stock <= 0 ? '<span class="pill p-bad">Khatam</span>' : isLow(i) ? '<span class="pill p-warn">Reorder</span>' : '<span class="pill p-ok">OK</span>'}${num(i.min) ? ' Reorder at ' + fmt(i.min) : ''}</span><span>${own && num(i.rate) ? rs(i.rate) + '/' + esc(i.unit) + (boss ? ' · ' + rs(value(i)) : '') : ''}</span></div>
-    <div class="acts"><button class="sm okb" onclick="I.move('${i.id}','IN')">+ IN</button><button class="sm warnb" onclick="I.move('${i.id}','OUT')">− OUT</button>
+    <div class="acts"><button class="sm okb" onclick="I.move('${i.id}','IN')">+ IN</button><button class="sm warnb" onclick="I.move('${i.id}','OUT')">− OUT</button>${own ? `<button class="sm del" onclick="I.damage('${i.id}')">🗑 Kharab</button>` : ''}
     ${own ? `<button class="sm" onclick="I.adjust('${i.id}')">Physical count</button><button class="sm" onclick="I.itemModal('${i.id}')">Edit</button>${boss ? `<button class="sm del" onclick="I.delItem('${i.id}')">Delete</button>` : ''}` : ''}</div></div>`).join('')}</div></div>`).join('')
     : `<div class="box"><div class="empty">${st.items.length ? (st.cat ? 'Is filter mein kuch nahi. Upar "Sab" dabao.' : 'Kuch nahi mila.') : 'Abhi koi material nahi.' + (own ? ' "+ Naya material" se current stock daalo.' : '')}</div></div>`}`;
   if (had) { const el = $('#iq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -331,16 +331,58 @@ I.delItem = async id => {
 };
 
 /* ================= MODELS: BOM + ready stock (owner) ================= */
+const costOf = m => { let c = 0; for (const b of m.bom || []) { const it = item(b.itemId); if (!it || !num(it.rate)) return null; c += num(b.qty) * num(it.rate); } return m.bom?.length ? r2(c) : null; };
+/* ================= KHARAB: raw material ya bana hua piece ================= */
+const WHY = ['Toota', 'Jal gaya', 'Galat bana', 'Quality kharab', 'Zang / geela', 'Aur'];
+I.damage = (id, kind = 'i') => {
+  const isM = kind === 'm', x = isM ? model(id) : item(id), u0 = isM ? null : subOf(x), unit = isM ? 'pcs' : x.unit;
+  openModal({title: '🗑 Kharab — ' + x.name, ok: 'Kharab mein daalo', danger: true,
+    body: `<p class="muted" style="margin-top:0">Abhi: <b>${fmt(x.stock)} ${esc(unit)}</b>${isM ? '' : subTxt(x)}</p>
+      ${u0 ? `<label>Kis mein likhoge<select name="u"><option value="s">${esc(u0.unit)}</option><option value="">${esc(unit)} (1 = ${fmt(u0.per)} ${esc(u0.unit)})</option></select></label>` : ''}
+      <div class="two"><label>Kitna kharab${u0 ? '' : ` (${esc(unit)})`}<input name="qty" type="number" inputmode="decimal" step="${isM ? 1 : 'any'}" min="0" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}" required></label></div>
+      <label>Wajah<select name="why">${WHY.map(w => `<option value="${w}">${w}</option>`).join('')}</select></label><label>Note<input name="note" maxlength="100" placeholder="optional"></label>`,
+    onSubmit: async f => {
+      const u = f.elements.u?.value ? u0 : null, typed = r3(num(val(f, 'qty'))), q = u ? r6(typed / u.per) : typed;
+      if (q <= 0) return 'Kitna kharab hua, likho.'; if (isM && !Number.isInteger(typed)) return 'Poore pieces likho.'; if (q > x.stock + 1e-5) return `Sirf ${fmt(x.stock)} ${unit} hai.`;
+      const b = F.writeBatch(db); b.update(F.doc(db, isM ? 'models' : 'inv_items', id), {stock: F.increment(-q)});
+      addTxn(b, {...(isM ? {modelId: id} : {itemId: id}), name: x.name, unit: u ? u.unit : unit, qty: -typed, base: q, type: 'DAMAGE', date: val(f, 'date'), note: val(f, 'why') + (val(f, 'note').trim() ? ' — ' + val(f, 'note').trim() : '')});
+      await b.commit(); toast('✓ Kharab mein likh diya, ' + (isM ? 'Final Goods' : 'stock') + ' se kam ho gaya');
+    }});
+};
+let dmgYm = today().slice(0, 7);
+I.dmgMonth = v => { if (v) { dmgYm = v; renderDamage(); } };
+function watchDamage(){ st.dmg = null; watch(renderDamage); S.unsubs.push(F.onSnapshot(F.query(F.collection(db, 'inv_txns'), F.where('type', '==', 'DAMAGE')), s => { st.dmg = docs(s).filter(alive).sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.at?.seconds || 9e9) - (a.at?.seconds || 9e9)); renderDamage(); }, fail)); }
+const dmgCost = t => { if (t.modelId) { const m = model(t.modelId), c = m && costOf(m); return c === null || c === undefined ? null : r2(c * num(t.base)); } const i = item(t.itemId); return i && num(i.rate) ? r2(num(i.rate) * num(t.base)) : null; };
+function renderDamage(){
+  if (S.tab !== 'inv:kharab' || !st.dmg) return;
+  const boss = isOwner(), L = st.dmg.filter(t => String(t.date).startsWith(dmgYm)), loss = r2(L.reduce((a, t) => a + (dmgCost(t) || 0), 0)), no = L.filter(t => dmgCost(t) === null).length, W = {};
+  L.forEach(t => { const w = String(t.note).split(' — ')[0]; W[w] = (W[w] || 0) + 1; });
+  $('#view').innerHTML = `
+  <div class="bar"><h2>🗑 Kharab maal</h2><input type="month" value="${dmgYm}" max="${today().slice(0, 7)}" onchange="I.dmgMonth(this.value)" style="width:auto"></div>
+  <div class="kpis"><div><b>${L.length}</b><span>Baar kharab hua</span></div>${boss ? `<div><b class="${loss ? 'bad' : ''}">${rs(loss)}</b><span>Is mahine ka nuksaan</span></div>` : ''}</div>
+  ${Object.keys(W).length ? `<p class="small">${Object.entries(W).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="pill p-grey">${esc(k)}: ${n}</span>`).join(' ')}</p>` : ''}
+  <div class="box">${L.length ? `<div class="elist">${L.map(t => { const c = dmgCost(t); return `<div class="ei"><div class="l1"><b>${esc(t.name)}</b><b class="bad">${fmt(Math.abs(num(t.qty)))} ${esc(t.unit)}</b></div>
+    <div class="l2"><span>${t.modelId ? '<span class="pill p-info">Final goods</span>' : '<span class="pill p-grey">Raw material</span>'} ${esc(t.note)}</span><span>${boss && c !== null ? rs(c) : ''}</span></div>
+    <div class="l2"><span class="small muted">${esc(t.date)} · ${esc(t.by)}</span></div>${boss ? `<div class="acts"><button class="sm" onclick="I.undoDamage('${t.id}')">↩ Galti thi, wapas jodo</button></div>` : ''}</div>`; }).join('')}</div>` : '<div class="empty">Is mahine kuch kharab nahi likha.</div>'}</div>
+  <p class="small muted">Naya likhne ke liye Stock ya Models mein us cheez pe <b>🗑 Kharab</b> dabao.${boss ? ` Nuksaan aaj ke material rate se nikala hai.${no ? ` ${no} entry ka rate ya BOM nahi, wo isme nahi judi.` : ''}` : ''}</p>`;
+}
+I.undoDamage = id => { const t = st.dmg.find(x => x.id === id), gone = !(t.modelId ? model(t.modelId) : item(t.itemId));
+  openModal({title: 'Wapas jodo?', ok: 'Wapas jodo', body: `<p>${esc(t.name)}: <b>${fmt(Math.abs(num(t.qty)))} ${esc(t.unit)}</b> wapas ${t.modelId ? 'Final Goods' : 'stock'} mein jud jayega aur ye Kharab entry hat jayegi.</p>`,
+    onSubmit: async () => { if (gone) return 'Ye cheez ab list mein nahi hai.'; const ref = F.doc(db, 'inv_txns', id), d = await F.getDoc(ref); if (!d.exists() || d.data().deleted) return 'Ye pehle hi wapas ho chuki hai.';
+      const b = F.writeBatch(db); b.update(F.doc(db, t.modelId ? 'models' : 'inv_items', t.modelId || t.itemId), {stock: F.increment(num(t.base))}); b.delete(ref); await b.commit(); toast('✓ Wapas jud gaya'); }}); };
 function renderModels(){
   if (S.tab !== 'inv:models') return;
+  const tot = st.models.reduce((a, m) => a + m.stock, 0), val$ = st.models.reduce((a, m) => a + Math.max(0, m.stock) * (costOf(m) || 0), 0);
   $('#view').innerHTML = `
-  <div class="bar"><h2>Stabilizer Models</h2><span>${st.models.length ? '<button onclick="I.readyModal()">📦 Ready pieces bharo</button> ' : ''}${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</span></div>
-  <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur ready stock plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
-  <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><b>${fmt(m.stock)} ready</b></div>
-    <div class="l2"><span>${c.n === null ? '<span class="pill p-warn">BOM daalo</span>' : `Aur bana sakte: <b>${fmt(c.n)}</b>${c.bottleneck ? ' · rukega: ' + esc(c.bottleneck.name) : ''}`}</span><span>${m.active === false ? 'Inactive' : ''}</span></div>
+  <div class="bar"><h2>Models aur Final Goods</h2><span>${st.models.length ? '<button onclick="I.readyModal()">📦 Ready pieces bharo</button> ' : ''}${isOwner() ? '<button class="primary" onclick="I.modelModal()">+ Naya model</button>' : ''}</span></div>
+  <div class="kpis"><div><b>${fmt(tot)}</b><span>Final goods (ready pieces)</span></div>${isOwner() ? `<div><b>${rs(val$)}</b><span>Lage material ki value (BOM se)</span></div>` : ''}</div>
+  <p class="small muted">${isOwner() ? '↑ ↓ se order badlo — thekedar ki list mein bhi isi order mein dikhega. ' : ''}BOM = 1 stabilizer mein kitna material. <b>Produce</b> dabane pe material minus aur Final Goods plus. Yahi models thekedar ke kaam (job card) mein bhi aate hain.</p>
+  <div class="box">${st.models.length ? `<div class="elist">${st.models.map(m => { const c = canMake(m); return `<div class="ei"><div class="l1"><b>${esc(m.name)}</b><span class="small muted">${m.active === false ? 'Inactive' : ''}</span></div>
+    <div class="mnum"><div><b class="${m.stock > 0 ? 'ok' : 'bad'}">${fmt(m.stock)}</b><span>Ready hain</span></div><div>${c.n === null ? '<b class="muted">—</b><span>BOM daalo, tab pata chalega</span>' : `<b class="${c.n > 0 ? 'mk' : 'bad'}">${fmt(c.n)}</b><span>Aur bana sakte hain</span>`}</div></div>
+    ${c.n !== null && c.bottleneck ? `<div class="small">${c.n > 0 ? 'Iske baad rukega' : 'Ruka hai'}: <b>${esc(c.bottleneck.name)}</b> kam hai</div>` : ''}
     ${m.bom.length ? `<div class="small muted">${m.bom.map(b => { const it = item(b.itemId); return `${esc(it?.name || '(hata diya)')} ${qtyU(it, b.qty)}`; }).join(' · ')}</div>` : ''}
-    <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button><button class="sm" onclick="I.readyModal('${m.id}')">Ginti</button>
-      ${isOwner() ? `<button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
+    <div class="acts"><button class="sm okb" onclick="I.produce('${m.id}')">🛠 Produce</button><button class="sm warnb" onclick="I.sell('${m.id}')">− OUT</button><button class="sm del" onclick="I.damage('${m.id}','m')">🗑 Kharab</button><button class="sm" onclick="I.readyModal('${m.id}')">Ginti</button>
+      ${isOwner() ? `</div><div class="acts"><button class="sm" title="Upar" onclick="I.moveModel('${m.id}',-1)">↑</button><button class="sm" title="Neeche" onclick="I.moveModel('${m.id}',1)">↓</button><button class="sm" onclick="I.modelModal('${m.id}')">Edit / BOM</button><button class="sm" onclick="I.toggleModel('${m.id}')">${m.active === false ? 'Activate' : 'Inactive'}</button><button class="sm del" onclick="I.delModel('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</div>`
     : '<div class="empty">Abhi koi model nahi. Jaise "5 kVA Mainline".</div>'}</div>`;
 }
 function bomRow(itemId, qty = ''){
@@ -395,6 +437,30 @@ I.modelModal = id => {
     }});
   BP.q = ''; BP.cat = ''; I.bpDraw();
 };
+/* bana hua maal stock mein: raw material (BOM) kato, ready badhao */
+const shortOf = (m, q) => m.bom.map(b => { const it = item(b.itemId), need = r6(b.qty * q); return (!it || it.stock + 1e-5 < need) ? `${it?.name || '?'}: chahiye ${qtyU(it, need)}, hai ${qtyU(it, it?.stock || 0)}` : null; }).filter(Boolean);
+function addMade(b, m, q, date, note, cut = true){
+  if (cut) m.bom.forEach(x => { const it = item(x.itemId), need = r6(x.qty * q), u = subOf(it);
+    b.update(F.doc(db, 'inv_items', it.id), {stock: F.increment(-need)});
+    addTxn(b, {itemId: it.id, name: it.name, unit: u ? u.unit : it.unit, qty: -(u ? r2(need * u.per) : need), type: 'USED', date, note: `${q} × ${m.name}` + (note ? ' — ' + note : '')}); });
+  b.update(F.doc(db, 'models', m.id), {stock: F.increment(q)});
+  addTxn(b, {modelId: m.id, name: m.name, unit: 'pcs', qty: q, type: 'PRODUCED', date, note});
+}
+export const invWatch = after => watch(after);
+export function joinProd(l){   // head ki likhi production → stock
+  const same = !l.modelId && st.models.find(x => x.name.trim().toLowerCase() === l.name.trim().toLowerCase()), fresh = !l.modelId && !same;
+  if (fresh && !isOwner()) { toast('Naya model sirf owner bana sakta hai.', true); return; }
+  const m = fresh ? {id: F.doc(F.collection(db, 'models')).id, name: l.name.trim(), stock: 0, bom: []} : same || model(l.modelId); if (!m) { toast('Ye model ab list mein nahi hai.', true); return; }
+  const q = num(l.qty), has = m.bom.length > 0, sh = has ? shortOf(m, q) : [];
+  openModal({title: '✅ Final Goods mein daalo — ' + m.name, ok: 'Daalo',
+    body: `<p style="margin-top:0">Final Goods: ${fmt(m.stock)} → <b>${fmt(m.stock + q)}</b> pcs</p>${fresh ? '<p class="small">Ye naam Models list mein nahi hai. <b>Naya model ban jayega.</b> BOM baad mein Edit / BOM se bhar dena.</p>' : ''}
+      ${has ? `<label class="tick"><input type="checkbox" name="cut" checked> Raw material bhi kato</label><div class="small muted">${m.bom.map(b => `${esc(item(b.itemId)?.name || '?')}: −${qtyU(item(b.itemId), r6(b.qty * q))}`).join('<br>')}</div>${sh.length ? `<p class="small bad" style="white-space:pre-line">⚠ App ke hisaab se material kam hai:\n${sh.map(esc).join('\n')}\nMaal toh ban chuka hai, isliye pehle stock ki ginti theek karo. Ya tick hata ke sirf Final Goods mein daalo.</p>` : ''}` : '<p class="small muted">Is model ka BOM nahi hai, isliye raw material nahi katega. Sirf Final Goods badhega.</p>'}`,
+    onSubmit: async f => {
+      const cut = has && f.elements.cut.checked; if (cut && shortOf(m, q).length) return 'Material kam hai. Stock theek karo, ya "Raw material bhi kato" ka tick hatao.';
+      const ref = F.doc(db, 'prod_log', l.id), d = await F.getDoc(ref); if (!d.exists() || d.data().stocked || d.data().deleted) return 'Ye entry pehle hi jud chuki ya hat chuki hai.'; if (num(d.data().qty) !== q) return 'Head ne abhi number badla hai. Band karke dobara kholo.';
+      const b = F.writeBatch(db); if (fresh) b.set(F.doc(db, 'models', m.id), {name: m.name, active: true, bom: [], stock: 0, deleted: false}); b.update(ref, {stocked: true, stockedAt: F.serverTimestamp(), ...(l.modelId ? {} : {modelId: m.id})}); addMade(b, m, q, l.date, 'Production', cut); await b.commit(); toast(`✓ ${fmt(q)} × ${m.name} Final Goods mein gaya`);
+    }});
+}
 I.produce = id => {
   const m = model(id); if (!m.bom.length) { toast('Pehle is model ka BOM daalo (Edit / BOM).', true); return; }
   const c = canMake(m);
@@ -403,14 +469,10 @@ I.produce = id => {
       <div class="two"><label>Kitne bane<input name="qty" type="number" step="1" min="1" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}" required></label></div><label>Note<input name="note"></label>`,
     onSubmit: async f => {
       const q = Math.floor(num(val(f, 'qty'))); if (q <= 0) return 'Quantity daalo.';
-      const short = m.bom.map(b => { const it = item(b.itemId), need = r6(b.qty * q); return (!it || it.stock + 1e-5 < need) ? `${it?.name || '?'}: chahiye ${qtyU(it, need)}, hai ${qtyU(it, it?.stock || 0)}` : null; }).filter(Boolean);
+      const short = shortOf(m, q);
       if (short.length) return 'Material kam hai:\n' + short.join('\n');
       const date = val(f, 'date'), note = val(f, 'note').trim().slice(0, 120), b = F.writeBatch(db);
-      m.bom.forEach(x => { const it = item(x.itemId), need = r6(x.qty * q), u = subOf(it);
-        b.update(F.doc(db, 'inv_items', it.id), {stock: F.increment(-need)});
-        addTxn(b, {itemId: it.id, name: it.name, unit: u ? u.unit : it.unit, qty: -(u ? r2(need * u.per) : need), type: 'USED', date, note: `${q} × ${m.name}` + (note ? ' — ' + note : '')}); });
-      b.update(F.doc(db, 'models', id), {stock: F.increment(q)});
-      addTxn(b, {modelId: id, name: m.name, unit: 'pcs', qty: q, type: 'PRODUCED', date, note});
+      addMade(b, m, q, date, note);
       await b.commit(); toast(`✓ ${q} × ${m.name} ban gaye`);
     }});
 };
@@ -475,7 +537,7 @@ const linesTxt = o => o.lines.map(l => `${fmt(l.qty)} × ${esc(model(l.modelId)?
 function statusHtml(o, a){
   if (o.status === 'Dispatched') return `<span class="pill p-grey">Dispatched ${esc(o.dispatchDate || '')}</span>`;
   const r = a.result[o.id]; if (!r) return '';
-  if (r.fromStock) return '<span class="pill p-ok">✅ Ready — stock mein hai</span>';
+  if (r.fromStock) return '<span class="pill p-ok">✅ Ready — Final Goods mein hai</span>';
   const mk = r.toMake.map(t => `${fmt(t.qty)} × ${esc(model(t.modelId)?.name)}`).join(', ');
   if (r.makeable) return `<span class="pill p-info">🛠 Bana sakte ho</span><div class="small muted">Banana hai: ${mk}</div>`;
   return `<span class="pill p-bad">⚠ Material short</span><div class="small muted">Banana hai: ${mk}</div>` +
@@ -488,7 +550,7 @@ function renderOrders(){
   const need = Object.keys(a.totalNeed).map(id => { const it = item(id), n = r6(a.totalNeed[id]), h = it ? it.stock : 0; return {it, n, h, short: r6(n - h)}; }).sort((x, y) => y.short - x.short);
   const card = o => `<div class="ei"><div class="l1"><b>${esc(o.customer)}</b><span class="small muted">Due: ${esc(o.dueDate || '—')}</span></div>
     <div class="l2"><span>${linesTxt(o)}</span></div>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ''}<div style="margin-top:4px">${statusHtml(o, a)}</div>
-    <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button>${isOwner() ? `<button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>` : ''}` : ''}${isOwner() ? `<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`;
+    <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button>${isOwner() ? `<button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>${o.sentProd ? '<span class="pill p-info">🏭 Head ko bheja</span>' : `<button class="sm" onclick="I.sendProd('${o.id}')">🏭 Head ko bhejo</button>`}` : ''}` : ''}${isOwner() ? `<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`;
   $('#view').innerHTML = `
   <div class="bar"><h2>Orders</h2>${isOwner() ? '<button class="primary" onclick="I.orderModal()">+ Naya order</button>' : ''}</div>
   <div class="box"><h3>Pending (${a.pending.length}) — due date ke hisaab se</h3>${a.pending.length ? `<div class="elist">${a.pending.map(card).join('')}</div>` : '<div class="empty">Koi pending order nahi.</div>'}</div>
@@ -534,11 +596,23 @@ I.dispatch = id => {
       await b.commit(); toast('✓ Dispatch ho gaya');
     }});
 };
+I.sendProd = id => {   // customer order → head ki Production screen
+  const o = st.orders.find(x => x.id === id);
+  openModal({title: '🏭 Head ko banane bhejo', ok: 'Bhejo',
+    body: `<p class="small muted" style="margin-top:0">Kitne naye banane hain, dekh lo. Ready pieces ghata ke bhara hai. 0 likhoge toh wo model nahi jayega. Head ko party ka naam nahi dikhega.</p>${o.lines.map((l, i) => { const m = model(l.modelId); return `<div class="rdy"><div><b>${esc(m?.name || '?')}</b><div class="small muted">Order: ${fmt(l.qty)} · Ready: ${fmt(m?.stock || 0)}</div></div><input name="q${i}" type="number" min="0" step="1" inputmode="numeric" value="${Math.max(0, num(l.qty) - Math.max(0, m?.stock || 0))}"></div>`; }).join('')}
+      <label style="margin-top:10px">Kab tak<input name="due" type="date" value="${esc(o.dueDate || '')}"></label>`,
+    onSubmit: async f => {
+      const L = o.lines.map((l, i) => ({m: model(l.modelId), q: Math.floor(num(val(f, 'q' + i)))})).filter(l => l.m && l.q > 0); if (!L.length) return 'Kam se kam ek model mein pieces likho.';
+      let no = Math.max(0, ...docs(await F.getDocs(F.collection(db, 'prod_orders'))).map(x => num(x.no)));
+      const b = F.writeBatch(db); L.forEach(l => b.set(F.doc(F.collection(db, 'prod_orders')), {modelId: l.m.id, name: l.m.name.slice(0, 80), qty: l.q, dueDate: val(f, 'due'), note: '', no: ++no, done: 0, status: 'Open', date: today(), deleted: false, at: F.serverTimestamp()}));
+      b.update(F.doc(db, 'inv_orders', id), {sentProd: true}); await b.commit(); toast('✓ Head ki screen pe aa gaya');
+    }});
+};
 I.delOrder = async id => { try { await trash('inv_orders', id, 'Order'); } catch (e) { toast(e.message, true); } };
 
 /* ================= HISTORY ================= */
 const TYPE = {OPENING: ['Opening', 'p-info'], IN: ['IN', 'p-ok'], OUT: ['OUT', 'p-warn'], ADJUST: ['Count adjust', 'p-grey'], USED: ['Production mein laga', 'p-warn'],
-  PRODUCED: ['Bana', 'p-ok'], DISPATCH: ['Dispatch', 'p-warn'], SOLD: ['Ready OUT', 'p-warn'], SUPPLIER: ['Supplier maal', 'p-info'],
+  DAMAGE: ['Kharab', 'p-bad'], PRODUCED: ['Bana', 'p-ok'], DISPATCH: ['Dispatch', 'p-warn'], SOLD: ['Ready OUT', 'p-warn'], SUPPLIER: ['Supplier maal', 'p-info'],
   ISSUE: ['Thekedar ko diya', 'p-warn'], RETURN: ['Thekedar se wapas', 'p-ok'], JOBDONE: ['Thekedar se bana', 'p-ok']};
 function watchHist(){
   loading();
@@ -562,7 +636,8 @@ I.delTxn = async id => { try { await trash('inv_txns', id, 'History entry'); } c
 export const SECTION = {key: 'inv', label: 'Inventory', icon: '📦', tabs: [
   {k: 'stock', label: 'Stock', roles: ['owner', 'head', 'store'], open: () => { loading(); watch(renderStock); }},
   {k: 'reorder', label: 'Kharidna hai', roles: ['owner', 'store'], open: () => { loading(); watch(renderReorder); }},
-  {k: 'models', label: 'Models & BOM', roles: ['owner', 'store'], open: () => { loading(); watch(renderModels); }},
+  {k: 'models', label: 'Models / Final Goods', roles: ['owner', 'store'], open: () => { loading(); watch(renderModels); }},
   {k: 'orders', label: 'Orders', roles: ['owner', 'store'], open: () => { loading(); watchOrders(); }},
+  {k: 'kharab', label: '🗑 Kharab', roles: ['owner', 'store'], open: () => { loading(); watchDamage(); }},
   {k: 'hist', label: 'History', roles: ['owner', 'head', 'store'], open: watchHist}
 ]};

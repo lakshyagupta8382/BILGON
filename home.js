@@ -10,7 +10,8 @@ async function load(){
     const own = isMgr();
     const [items, models, jobs, theks] = await Promise.all([get('inv_items'), get('models'), get('th_jobs'), get('thekedars')]);
     const [orders, entries, pos, sups, spPays] = own ? await Promise.all([get('inv_orders'), get('sp_entries'), get('sp_pos'), get('suppliers'), get('sp_payments')]) : [[], [], [], [], []];
-    render({items, models, jobs, theks, orders, entries, pos, sups, spPays});
+    const made = own ? await F.getDocs(F.query(F.collection(db, 'prod_log'), F.where('stocked', '==', false))).then(s => docs(s).filter(x => alive(x) && (x.modelId || isOwner()))).catch(() => []) : [];
+    render({made, items, models, jobs, theks, orders, entries, pos, sups, spPays});
   } catch (e) { fail(e); }
 }
 function render(d){
@@ -35,6 +36,7 @@ function render(d){
   const fin = d.jobs.filter(j => j.status === 'Done' && j.doneAt?.toDate && (Date.now() - j.doneAt.toDate().getTime()) < 2 * 86400000);
   if (fin.length) add('g', '✅', `${fin.length} kaam thekedar ne poora bataya`, fin.slice(0, 3).map(j => `#${j.no} ${tname(j.thekedarId)}`).join(', '), 'th:jobs');
   if (own) {
+    if (d.made.length) add('y', '🏭', `${d.made.length} production entry Final Goods mein daalni baaki`, fmt(d.made.reduce((s, l) => s + num(l.qty), 0)) + ' pieces head ne likhe', 'prod:all');
     // suppliers
     const pend = d.entries.filter(e => !e.verified);
     if (pend.length) add('y', '🚚', `${pend.length} supplier entry check baaki`, rs(pend.reduce((s, e) => s + num(e.qty) * num(e.rate), 0)) + ' ka maal — "Maal mila" karo', 'sup:khata');
@@ -58,7 +60,7 @@ function render(d){
   <div class="bar"><h2>🏠 Aaj ka haal</h2>${boss ? '<button class="sm" onclick="H.settings()">⚙ Company details</button>' : ''}</div>
   <div class="kpis">
     ${boss ? `<div><b>${rs(stockVal)}</b><span>Raw material ki value</span></div>` : ''}
-    <div><b>${fmt(d.models.reduce((s, m) => s + num(m.stock), 0))}</b><span>Ready stabilizers</span></div>
+    <div><b>${fmt(d.models.reduce((s, m) => s + num(m.stock), 0))}</b><span>Final goods (ready)</span></div>
     <div><b>${fmt(openJobs)}</b><span>Thekedar ke chal rahe kaam</span></div>
     ${own ? `<div><b class="${supBaaki > 0 ? 'bad' : ''}">${rs(r2(supBaaki))}</b><span>Suppliers ko dena</span></div>` : ''}
   </div>

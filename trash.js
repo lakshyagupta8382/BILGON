@@ -9,6 +9,8 @@ const KINDS = [
   {col: 'models', label: '📦 Models', line: x => [x.name, fmt(x.stock || 0) + ' ready']},
   {col: 'inv_orders', label: '📦 Customer orders', line: x => [x.customer, x.status + ' · ' + (x.dueDate || '')]},
   {col: 'inv_txns', label: '📦 Stock history', line: x => [x.name, (x.qty >= 0 ? '+' : '') + fmt(x.qty) + ' ' + (x.unit || '') + ' · ' + x.date]},
+  {col: 'prod_orders', label: '🏭 Production order', line: x => ['#' + x.no + ' ' + x.name, fmt(x.done || 0) + ' / ' + fmt(x.qty) + ' pcs']},
+  {col: 'prod_log', label: '🏭 Production entry', line: x => [x.name, fmt(x.qty) + ' pcs · ' + x.date]},
   {col: 'suppliers', label: '🚚 Suppliers', line: x => [x.name, x.phone || '']},
   {col: 'sp_pos', label: '🚚 Purchase orders', line: x => ['PO #' + x.no, x.date + ' · ' + x.status]},
   {col: 'sp_entries', label: '🚚 Supplier maal', line: x => [x.productName, fmt(x.qty) + ' ' + x.unit + ' · ' + rs(r2(num(x.qty) * num(x.rate))) + ' · ' + x.date]},
@@ -28,7 +30,7 @@ const when = x => x.deletedAt?.toDate ? x.deletedAt.toDate().toLocaleString('en-
 async function load(){
   loading();
   try {
-    const res = await Promise.all(KINDS.map(k => F.getDocs(F.query(F.collection(db, k.col), F.where('deleted', '==', true)))));
+    const res = await Promise.all(KINDS.map(k => F.getDocs(F.query(F.collection(db, k.col), F.where('deleted', '==', true))).catch(e => { if (/^prod_/.test(k.col) && e.code === 'permission-denied') return {docs: []}; throw e; })));
     found = KINDS.map((k, i) => ({...k, items: docs(res[i])}));
     render();
   } catch (e) { fail(e); }
@@ -50,6 +52,7 @@ T.restore = async (col, id) => {
   const x = find(col, id);
   try {
     await F.updateDoc(F.doc(db, col, id), {deleted: false, deletedAt: null});
+    if (col === 'prod_log' && x.orderId) await F.updateDoc(F.doc(db, 'prod_orders', x.orderId), {done: F.increment(num(x.qty))}).catch(() => {});
     if (col === 'sp_entries') await reverseEntry(x, +1);   // checked supplier maal goes back into stock
     if (col === 'suppliers' && x.loginEmail) await F.setDoc(F.doc(db, 'sp_logins', x.loginEmail), {supplierId: id, name: x.name});
     if (col === 'thekedars' && x.loginEmail) await F.setDoc(F.doc(db, 'th_logins', x.loginEmail), {thekedarId: id, name: x.name, catalog: x.catalog || []});

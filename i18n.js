@@ -6,6 +6,7 @@ export const setLang = l => { try { localStorage.setItem(KEY, l); } catch (e) {}
 
 // Pehle ye phrases (lambe pehle), phir akele shabd
 const P = {
+  'final goods': 'तैयार माल',
   'recently deleted': 'हाल में हटाए गए', 'delete forever': 'हमेशा के लिए हटाओ', 'permanently delete': 'हमेशा के लिए हटाओ', 'permanently deleted': 'हमेशा के लिए हट गया',
   'raw material': 'कच्चा माल', 'physical count': 'गिनती करो', 'reorder level': 'कम स्टॉक की हद', 'reorder qty': 'कितना मंगवाना', 'lead time': 'आने में दिन',
   'purchase order': 'खरीद ऑर्डर', 'purchase orders': 'खरीद ऑर्डर', 'customer orders': 'ग्राहक ऑर्डर', 'ready stock': 'तैयार स्टॉक', 'stock value': 'स्टॉक की कीमत',
@@ -14,7 +15,9 @@ const P = {
   'bank transfer': 'बैंक ट्रांसफर', 'mobile number': 'मोबाइल नंबर', 'login id': 'लॉगिन ID', 'e.g.': 'जैसे', 'etc.': 'वगैरह', 'kab tak': 'कब तक'
 };
 const W = {
+  'toota': 'टूटा', 'jal': 'जल', 'quality': 'क्वालिटी', 'zang': 'ज़ंग', 'geela': 'गीला', 'taiyaar': 'तैयार', 'nuksaan': 'नुकसान', 'likhne': 'लिखने', 'daalna': 'डालना', 'daalni': 'डालनी', 'yahin': 'यहीं', 'wajah': 'वजह', 'galti': 'गलती', 'lage': 'लगे', 'nikala': 'निकाला', 'likhoge': 'लिखोगे', 'jaana': 'जाना',
   // roz ke Hindi shabd
+  pichhle: 'पिछले', juda: 'जुड़ा', jodna: 'जोड़ना',
   'shuru': 'शुरू', 'badlo': 'बदलो', 'unloading': 'अनलोडिंग', 'safai': 'सफ़ाई', 'line': 'लाइन', 'takra': 'टकरा', 'chunta': 'चुनता', 'dopahar': 'दोपहर', 'present': 'हाज़िर', 'absent': 'गैरहाज़िर', 'leave': 'छुट्टी', 'half': 'आधा', 'off': 'छुट्टी', 'ghante': 'घंटे', 'ghanta': 'घंटा', 'lunch': 'लंच', 'salary': 'तनख्वाह', 'worker': 'कारीगर', 'workers': 'कारीगर', 'register': 'रजिस्टर', 'rename': 'नाम बदलो', 'wage': 'दिहाड़ी', 'daily': 'रोज़ाना', 'monthly': 'महीने की', 'joining': 'जॉइनिंग', 'sync': 'सिंक', 'offline': 'ऑफ़लाइन', 'setting': 'सेटिंग', 'kata': 'कटा', 'katna': 'कटना', 'kaato': 'काटो', 'katega': 'कटेगा', 'katte': 'कटते', 'jitna': 'जितना', 'hataye': 'हटाए', 'lagana': 'लगाना', 'lagao': 'लगाओ', 'log': 'लोग', 'min': 'मिनट', 'attendance': 'हाज़िरी', 'bhar': 'भर', 'bharo': 'भरो', 'haath': 'हाथ', 'pichle': 'पिछले', 'mat': 'मत', 'dikhao': 'दिखाओ', 'dikhaya': 'दिखाया', 'hours': 'घंटे', 'hrs': 'घंटे', 'mo': 'महीना', 'day': 'दिन', 'ot': 'OT', 'chuke': 'चुके', 'jiska': 'जिसका', 'hazri': 'हाज़िरी', 'isi': 'इसी', 'jis': 'जिस', 'banaye': 'बनाए', 'sabse': 'सबसे', 'chhod': 'छोड़', 'de': 'दे', 'adv': 'एडवांस', 'net': 'देना', 'jaye': 'जाए', 'records': 'रिकॉर्ड', 'hr': 'घंटा', 'shift': 'शिफ्ट', 'ravivar': 'रविवार', 'ravi': 'रवि', 'badla': 'बदला', 'badle': 'बदले', 'mita': 'मिटा',
   isliye: 'इसलिए', badhta: 'बढ़ता', ghatata: 'घटता', wo: 'वो', milna: 'मिलना', jude: 'जुड़े', laga: 'लगा', thekedaron: 'ठेकेदारों', liya: 'लिया', nikal: 'निकाल',
   munafa: 'मुनाफ़ा', lagat: 'लागत', parties: 'पार्टियाँ', bike: 'बिके', dealer: 'डीलर', andaaza: 'अंदाज़ा', andaazan: 'अंदाज़न', ghatao: 'घटाओ', bikne: 'बिकने', leti: 'लेती', aakhri: 'आख़िरी', sale: 'सेल', bills: 'बिल',

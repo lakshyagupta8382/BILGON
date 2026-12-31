@@ -8,5 +8,6 @@ export const CONFIG = {
     messagingSenderId: "339563624803",
     appId: "1:339563624803:web:dea81312212e5b0a057b56"
   },
+  headBackDays: 1,             // head aaj + itne pichle din ki attendance laga sakta hai
   emailDomain: "factory.com"   // "arun" ya "98xxxxxxxx" likhne pe app "@factory.com" khud jod deti hai
 };

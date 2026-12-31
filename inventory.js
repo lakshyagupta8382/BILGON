@@ -1,5 +1,5 @@
 // BILGON — Inventory: raw material stock, models (BOM + ready stock + kitne bana sakte), orders estimate, history
-import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, sizeOf, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash } from './core.js';
+import { F, db, $, esc, num, r2, r3, fmt, rs, today, byName, byModel, sizeOf, alive, docs, toast, loading, fail, S, isOwner, isMgr, openModal, val, trash, partyField, partyNames } from './core.js';
 
 const I = {}; window.I = I;
 const st = {items: [], models: [], orders: [], txns: [], q: '', iq: '', cat: '', sort: 'name', catList: []};
@@ -567,18 +567,22 @@ I.addLine = () => $('#lnRows').insertAdjacentHTML('beforeend', lineRow());
 I.orderModal = id => {
   const o = id ? st.orders.find(x => x.id === id) : null;
   if (!st.models.length) { toast('Pehle Models tab mein stabilizer model add karo.', true); return; }
+  const old = st.orders.map(x => x.customer); let parties = null; partyNames(old);
+  if (isOwner()) F.getDocs(F.collection(db, 'sale_parties')).then(s => { parties = docs(s).filter(alive); partyNames([...parties.map(p => p.name), ...old]); if (!$('#pkList')?.hidden) PK.show(''); }).catch(() => {});   // parties sirf owner padh sakta hai
   openModal({title: o ? 'Edit order — ' + o.customer : 'Naya order',
-    body: `<label>Party / Customer<input name="cust" required value="${esc(o?.customer)}"></label>
+    body: `${partyField('cust', o?.customer || '')}
       <div class="two"><label>Order date<input name="od" type="date" value="${esc(o?.orderDate || today())}"></label><label>Due date<input name="dd" type="date" value="${esc(o?.dueDate || '')}"></label></div>
       <b>Items</b><div id="lnRows" style="margin-top:6px">${o ? o.lines.map(l => lineRow(l.modelId, l.qty)).join('') : lineRow()}</div>
       <button type="button" class="sm" onclick="I.addLine()">+ Model</button><label style="margin-top:10px">Note<input name="note" value="${esc(o?.note)}"></label>`,
     onSubmit: async f => {
-      const customer = val(f, 'cust').trim().slice(0, 80); if (!customer) return 'Party ka naam daalo.';
+      let customer = val(f, 'cust').trim().slice(0, 80); if (!customer) return 'Party ka naam daalo.';
+      const known = parties?.find(p => p.name.trim().toLowerCase() === customer.toLowerCase()); if (known) customer = known.name;
       const merged = {}; f.querySelectorAll('.lnrow').forEach(r => { const q = Math.floor(num(r.querySelector('.lq').value)), mid = r.querySelector('.lp').value; if (q > 0 && mid) merged[mid] = (merged[mid] || 0) + q; });
       const lines = Object.keys(merged).map(k => ({modelId: k, qty: merged[k]})); if (!lines.length) return 'Kam se kam ek model aur quantity daalo.';
       const data = {customer, orderDate: val(f, 'od'), dueDate: val(f, 'dd'), note: val(f, 'note').trim().slice(0, 200), lines};
       if (o) await F.updateDoc(F.doc(db, 'inv_orders', o.id), data);
       else await F.setDoc(F.doc(F.collection(db, 'inv_orders')), {...data, status: 'Pending', deleted: false});
+      if (parties && !known) await F.setDoc(F.doc(F.collection(db, 'sale_parties')), {name: customer, phone: '', city: '', opening: 0, deleted: false, at: F.serverTimestamp()});   // naya naam Parties mein bhi
       toast('✓ Saved');
     }});
 };
@@ -587,7 +591,7 @@ I.dispatch = id => {
   const short = o.lines.filter(l => (model(l.modelId)?.stock || 0) < l.qty);
   if (short.length) { toast('Ready stock kam hai: ' + short.map(l => `${model(l.modelId)?.name} (chahiye ${l.qty}, ready ${fmt(model(l.modelId)?.stock || 0)})`).join(', ') + '. Pehle Produce karo.', true); return; }
   openModal({title: '🚚 Dispatch — ' + o.customer, ok: 'Dispatch',
-    body: `<p>${linesTxt(o)}</p><p class="small muted">Ye pieces ready stock se minus honge.</p><label>Dispatch date<input name="date" type="date" value="${today()}" required></label>`,
+    body: `<p>${linesTxt(o)}</p><p class="small muted">Ye pieces Final Goods se minus honge.</p><label>Dispatch date<input name="date" type="date" value="${today()}" required></label>`,
     onSubmit: async f => {
       const date = val(f, 'date'), b = F.writeBatch(db);
       o.lines.forEach(l => { const m = model(l.modelId); b.update(F.doc(db, 'models', m.id), {stock: F.increment(-l.qty)});

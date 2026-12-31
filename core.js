@@ -101,6 +101,21 @@ export function openModal({title, body, ok = 'Save', danger = false, onSubmit}){
   };
   $('#dlg').showModal();
 }
+/* Party / dealer chunna: box dabao toh purani list, likho toh dhoondo, naya naam bhi chalega. Bill aur Order dono mein yahi. */
+let pkNames = [];
+const lcN = s => String(s || '').trim().toLowerCase();
+export const partyNames = list => { const seen = {}; list.forEach(n => { n = String(n || '').trim(); if (n && !seen[lcN(n)]) seen[lcN(n)] = n; }); pkNames = Object.values(seen).sort((a, b) => a.localeCompare(b, 'en', {numeric: true})); };
+export const partyField = (name, value = '') => `<div class="pk"><label>Party / Dealer<input name="${name}" id="pkIn" required maxlength="80" autocomplete="off" value="${esc(value)}" placeholder="▾ Chuno, ya naya naam likho" onfocus="if(!this.value)PK.show('')" onclick="PK.show('')" oninput="PK.show(this.value)" onblur="setTimeout(PK.hide,180)"></label><div id="pkList" class="bplist" hidden onmousedown="event.preventDefault()"></div></div>`;
+const PK = window.PK = {
+  show(q){ const box = $('#pkList'), inp = $('#pkIn'); if (!box) return; const w = lcN(q).split(/\s+/).filter(Boolean), cur = lcN(inp.value);
+    const L = pkNames.map((n, i) => [n, i]).filter(([n]) => w.every(x => lcN(n).includes(x)));
+    const fresh = cur && !pkNames.some(n => lcN(n) === cur);
+    box.innerHTML = L.map(([n, i]) => `<button type="button" class="bpi ${lcN(n) === cur ? 'on' : ''}" onclick="PK.pick(${i})"><b>${esc(n)}</b><span>${lcN(n) === cur ? '✓' : ''}</span></button>`).join('')
+      + (fresh ? `<button type="button" class="bpi" onclick="PK.hide()"><span>➕ Naya naam: <b>${esc(inp.value.trim())}</b></span><span></span></button>` : '') || '<div class="small muted" style="padding:10px">Abhi koi party nahi. Naam likh do, agli baar yahan list mein aayega.</div>';
+    box.hidden = false; },
+  hide(){ const b = $('#pkList'); if (b) b.hidden = true; },
+  pick(i){ const inp = $('#pkIn'); inp.value = pkNames[i]; PK.hide(); window.SL?.calc?.(); }
+};
 export const val = (f, k) => f.elements[k].value;
 export function confirmType(title, body, ok, doIt){
   openModal({title, ok, danger: true, body: body + '<label>Confirm ke liye <b>DELETE</b> type karo<input name="c" autocomplete="off"></label>',

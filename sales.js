@@ -1,6 +1,6 @@
 /* BILGON — 💰 Sales (sirf owner)
    Bill: party + products (pieces × rate) · Party ka khata (udhaar / payment) · Top products · Andaazan munafa */
-import { F, db, $, esc, num, r2, r3, fmt, rs, today, monthLabel, alive, docs, toast, fail, loading, S, byModel, openModal, val, confirmType, bg, addDays } from './core.js';
+import { F, db, $, esc, num, r2, r3, fmt, rs, today, monthLabel, alive, docs, toast, fail, loading, S, byModel, openModal, val, confirmType, bg, addDays, partyField, partyNames } from './core.js';
 
 const st = {sales: [], parties: [], pays: [], models: [], items: [], costs: {}, month: today().slice(0, 7), q: '', pid: ''};
 const SL = window.SL = {};
@@ -134,13 +134,15 @@ SL.calc = () => {
   });
   const el = $('#slTot'); if (el) el.textContent = rs(t);
 };
+document.addEventListener('focusout', e => { if (e.target.id === 'pkIn' && $('#slTot')) SL.calc(); });   // naam likh ke bahar aaye: pichhla rate bharo
 SL.saleModal = id => {
   const s = id ? st.sales.find(x => x.id === id) : null, paidNow = s ? st.pays.find(x => x.saleId === s.id) : null;
   const names = [...new Set([...st.models.filter(m => m.active !== false).map(m => m.name), ...st.sales.flatMap(x => (x.lines || []).filter(l => !l.modelId).map(l => l.name))])];
+  partyNames(st.parties.map(p => p.name));
+  F.getDocs(F.collection(db, 'inv_orders')).then(o => { partyNames([...st.parties.map(p => p.name), ...docs(o).filter(alive).map(x => x.customer)]); if ($('#pkList')?.hidden === false) PK.show($('#pkIn').value); }).catch(() => {});   // Orders mein likhe naam bhi
   openModal({title: s ? `Edit bill #${s.no || ''}` : '🧾 Naya bill', ok: 'Save',
-    body: `<div class="two"><label>Party<input name="party" list="slparties" required value="${esc(s?.party || '')}" placeholder="Party / dealer ka naam" oninput="SL.calc()"></label>
+    body: `<div class="two">${partyField('party', s?.party || '')}
         <label>Date<input name="date" type="date" required value="${esc(s?.date || today())}" max="${today()}"></label></div>
-      <datalist id="slparties">${st.parties.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
       <datalist id="slprods">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="small muted" style="margin:4px 0">Product · Pieces · Rate (₹ per piece). Nayi party ya naya product likh doge toh apne aap ban jayega.</div>
       <div id="slLines">${(s?.lines?.length ? s.lines : [{}]).map(lineRow).join('')}</div>
@@ -166,7 +168,7 @@ SL.saleModal = id => {
       // stock ka hisaab: naya − purana (edit pe sirf farak lagta hai)
       const delta = {}; const add = (ls, sign) => (ls || []).forEach(l => { if (l.modelId) delta[l.modelId] = (delta[l.modelId] || 0) + sign * num(l.qty); });
       if (cut) add(lines, 1); if (s?.cutStock) add(s.lines, -1);
-      for (const mid in delta) { const m = model(mid); if (delta[mid] > 0 && m && delta[mid] > m.stock) return `${m.name}: ready sirf ${fmt(m.stock)} hain. "Ready stock se ghatao" ka tick hatao, ya pehle Inventory → Models mein "Bana" entry karo.`; }
+      for (const mid in delta) { const m = model(mid); if (delta[mid] > 0 && m && delta[mid] > m.stock) return `${m.name}: ready sirf ${fmt(m.stock)} hain. "Final Goods se ghatao" ka tick hatao, ya pehle Inventory → Models mein "Bana" entry karo.`; }
       const b = F.writeBatch(db);
       let p = st.parties.find(x => lc(x.name) === lc(pname));
       if (!p) { const ref = F.doc(F.collection(db, 'sale_parties')); p = {id: ref.id, name: pname}; b.set(ref, {name: pname, phone: '', city: '', opening: 0, deleted: false, at: F.serverTimestamp()}); }

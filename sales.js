@@ -2,7 +2,7 @@
    Bill: party + products (pieces × rate) · Party ka khata (udhaar / payment) · Top products · Andaazan munafa */
 import { F, db, $, esc, num, r2, r3, fmt, rs, today, monthLabel, alive, docs, toast, fail, loading, S, byModel, openModal, val, confirmType, bg, addDays, partyField, partyNames } from './core.js';
 
-const st = {sales: [], parties: [], pays: [], models: [], items: [], costs: {}, month: today().slice(0, 7), q: '', pid: ''};
+const st = {sales: [], parties: [], pays: [], ords: [], outs: [], next: null, models: [], items: [], costs: {}, month: today().slice(0, 7), q: '', pid: ''};
 const SL = window.SL = {};
 const MODES = ['Cash', 'UPI', 'Bank', 'Cheque'];
 const party = id => st.parties.find(p => p.id === id);
@@ -18,18 +18,33 @@ const diffTag = (a, b) => { const p = pct(a, b); return p === null ? '' : `<span
 
 /* ---------- data ---------- */
 function watch(after){
-  let got = 0; const done = () => { if (++got === 5) after(); };
-  const sub = (col, fn) => { let first = true; S.unsubs.push(F.onSnapshot(F.collection(db, col), s => { fn(docs(s)); if (first) { first = false; done(); } else after(); }, fail)); };
+  const draw = after; let got = 0; after = () => { if (got < 7) return; draw(); openNext(); }; const done = () => { got++; after(); };
+  const sub = (col, fn) => { let first = true; S.unsubs.push(F.onSnapshot(typeof col === 'string' ? F.collection(db, col) : col, s => { fn(docs(s)); if (first) { first = false; done(); } else after(); }, fail)); };
   sub('sales', d => st.sales = d.filter(alive).map(s => ({...s, total: saleTotal(s)})).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.no || 0) - (a.no || 0)));
   sub('sale_parties', d => st.parties = d.filter(alive).sort((a, b) => a.name.localeCompare(b.name, 'en', {numeric: true})));
   sub('sale_payments', d => st.pays = d.filter(alive).sort((a, b) => (b.date || '').localeCompare(a.date || '')));
   sub('models', d => st.models = d.filter(alive).map(m => ({...m, stock: num(m.stock), bom: m.bom || []})).sort(byModel));
+  sub('inv_orders', d => st.ords = d.filter(o => alive(o) && o.status === 'Dispatched'));
+  sub(F.query(F.collection(db, 'inv_txns'), F.where('needBill', '==', true)), d => st.outs = d.filter(alive));
   sub('inv_items', d => st.items = d.filter(alive));
   F.getDoc(F.doc(db, 'sale_meta', 'seq')).then(d => { st.seq = d.exists() ? num(d.data().no) : 0; }).catch(() => {});
   F.getDoc(F.doc(db, 'sale_meta', 'costs')).then(d => { st.costs = (d.exists() && d.data().byKey) || {}; after(); }).catch(() => {});
 }
 SL.month = v => { st.month = v || today().slice(0, 7); BILGON.reload(); };
 const monthPick = () => `<input type="month" value="${st.month}" max="${today().slice(0, 7)}" onchange="SL.month(this.value)" style="width:auto">`;
+
+/* ---------- jo maal nikal gaya par bill nahi bana: order dispatch (o) ya Models se OUT (t) ---------- */
+const pending = () => { const has = {}; st.sales.forEach(s => { if (s.src) has[s.src.k + s.src.id] = 1; });
+  return [...st.ords.filter(o => !o.billed).map(o => ({k: 'o', id: o.id, party: o.customer, date: o.dispatchDate || today(), lines: (o.lines || []).map(l => ({modelId: l.modelId, name: model(l.modelId)?.name || 'Purana model', qty: num(l.qty)})), note: o.note || ''})),
+    ...st.outs.map(t => ({k: 't', id: t.id, party: t.party, date: t.date, lines: [{modelId: t.modelId, name: model(t.modelId)?.name || t.name, qty: Math.abs(num(t.qty))}], note: ''}))].filter(x => !has[x.k + x.id]).sort((a, b) => String(b.date).localeCompare(String(a.date))); };
+const srcRef = x => F.doc(db, x.k === 'o' ? 'inv_orders' : 'inv_txns', x.id), srcFlag = (x, done) => x.k === 'o' ? {billed: done} : {needBill: !done};
+const pendBox = () => { const L = pending(); return L.length ? `<div class="box" style="background:#fffbeb"><h3>🚚 Maal gaya, bill baaki (${L.length})</h3>${L.map(x => `<div class="ei"><div class="l1"><b>${esc(x.party)}</b><b>${fmt(x.lines.reduce((a, l) => a + l.qty, 0))} pcs</b></div>
+    <div class="small muted">${esc(x.date)} · ${x.lines.map(l => `${esc(l.name)} × ${fmt(l.qty)}`).join(' · ')}</div>
+    <div class="acts"><button class="sm okb" onclick="SL.billFor('${x.k}','${x.id}')">🧾 Rate daalo, bill banao</button><button class="sm" onclick="SL.noBill('${x.k}','${x.id}')">Bill pehle ban chuka</button></div></div>`).join('')}<p class="small muted" style="margin-bottom:0">Rate daalte hi ye sale, udhaar aur munafe mein jud jayega.</p></div>` : ''; };
+function openNext(){ const n = st.next; if (!n) return; st.next = null; const x = pending().find(p => p.k === n.k && p.id === n.id); if (x) SL.saleModal(null, x); else toast('Iska bill pehle hi ban chuka hai.'); }
+SL.billFor = (k, id) => { st.next = {k, id}; if (S.tab === 'sales:list' || S.tab === 'sales:dash') openNext(); else BILGON.open('sales:list'); };
+SL.noBill = (k, id) => { const x = pending().find(p => p.k === k && p.id === id); openModal({title: 'Bill pehle ban chuka?', ok: 'Haan, list se hatao', body: `<p>${esc(x.party)} · ${x.lines.map(l => `${esc(l.name)} × ${fmt(l.qty)}`).join(' · ')}</p><p class="small muted">Sale mein kuch nahi judega, sirf is list se hatega.</p>`,
+  onSubmit: async () => { await F.updateDoc(srcRef(x), srcFlag(x, true)); toast('✓ List se hat gaya'); }}); };
 
 /* ---------- party ka hisaab ---------- */
 function partyBook(pid){
@@ -81,6 +96,7 @@ function renderDash(){
     <div><b>${rs(got)}</b><span>Is mahine paisa aaya</span></div>
     <div><b class="${totalDue() > 0 ? 'bad' : ''}">${rs(totalDue())}</b><span>Parties pe kul udhaar</span></div>
   </div>
+  ${pendBox()}
   ${prods.length ? `<div class="box"><h3>🏆 Sabse zyada bikne wale (pieces se)</h3>
     ${prods.slice(0, 10).map((p, i) => `<div class="tp"><div class="l1"><b>${i + 1}. ${esc(p.name)}</b><b>${fmt(p.qty)} pcs</b></div>
       <div class="bar2"><i style="width:${Math.round(p.qty / maxQ * 100)}%"></i></div><div class="small muted">${rs(p.amt)} · avg ${rs(p.qty ? p.amt / p.qty : 0)}/pc · sale ka ${Math.round(p.amt / Math.max(1, sum(cur)) * 100)}%</div></div>`).join('')}
@@ -105,6 +121,7 @@ function renderList(){
   const had = document.activeElement?.id === 'slq';
   $('#view').innerHTML = `
   <div class="bar"><h2>Bills — ${monthLabel(ym)}</h2><span>${monthPick()} <button class="primary" onclick="SL.saleModal()">+ Naya bill</button></span></div>
+  ${pendBox()}
   <input id="slq" placeholder="🔍 Party, product ya bill no. se dhoondo…" value="${esc(st.q)}" oninput="SL.search(this.value)">
   <div class="box">${list.length ? `<div class="small muted" style="margin-bottom:6px">${list.length} bill · ${rs(list.reduce((a, s) => a + s.total, 0))}</div>${list.map(saleCard).join('')}` : '<div class="empty">Is mahine koi bill nahi.</div>'}</div>`;
   if (had) { const el = $('#slq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -135,23 +152,23 @@ SL.calc = () => {
   const el = $('#slTot'); if (el) el.textContent = rs(t);
 };
 document.addEventListener('focusout', e => { if (e.target.id === 'pkIn' && $('#slTot')) SL.calc(); });   // naam likh ke bahar aaye: pichhla rate bharo
-SL.saleModal = id => {
-  const s = id ? st.sales.find(x => x.id === id) : null, paidNow = s ? st.pays.find(x => x.saleId === s.id) : null;
+SL.saleModal = (id, from) => {
+  const s = id ? st.sales.find(x => x.id === id) : null, src = from ? {k: from.k, id: from.id} : s?.src || null, v = s || from, paidNow = s ? st.pays.find(x => x.saleId === s.id) : null;
   const names = [...new Set([...st.models.filter(m => m.active !== false).map(m => m.name), ...st.sales.flatMap(x => (x.lines || []).filter(l => !l.modelId).map(l => l.name))])];
   partyNames(st.parties.map(p => p.name));
   F.getDocs(F.collection(db, 'inv_orders')).then(o => { partyNames([...st.parties.map(p => p.name), ...docs(o).filter(alive).map(x => x.customer)]); if ($('#pkList')?.hidden === false) PK.show($('#pkIn').value); }).catch(() => {});   // Orders mein likhe naam bhi
   openModal({title: s ? `Edit bill #${s.no || ''}` : '🧾 Naya bill', ok: 'Save',
-    body: `<div class="two">${partyField('party', s?.party || '')}
-        <label>Date<input name="date" type="date" required value="${esc(s?.date || today())}" max="${today()}"></label></div>
+    body: `<div class="two">${partyField('party', v?.party || '')}
+        <label>Date<input name="date" type="date" required value="${esc(v?.date || today())}" max="${today()}"></label></div>
       <datalist id="slprods">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="small muted" style="margin:4px 0">Product · Pieces · Rate (₹ per piece). Nayi party ya naya product likh doge toh apne aap ban jayega.</div>
-      <div id="slLines">${(s?.lines?.length ? s.lines : [{}]).map(lineRow).join('')}</div>
+      <div id="slLines">${(v?.lines?.length ? v.lines : [{}]).map(lineRow).join('')}</div>
       <button type="button" class="sm" onclick="SL.addLine()">+ Aur product</button>
       <div class="ledger" style="margin-top:10px"><div class="tot"><span>Bill total</span><b id="slTot">${rs(s?.total || 0)}</b></div></div>
       <div class="two"><label>Abhi kitna paisa mila (₹)<input name="paid" type="number" min="0" step="0.01" value="${paidNow ? num(paidNow.amount) : ''}" placeholder="0 = poora udhaar"></label>
         <label>Kaise mila<select name="mode">${MODES.map(m => `<option ${paidNow?.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label></div>
-      <label class="tick"><input type="checkbox" name="cut" ${s ? (s.cutStock ? 'checked' : '') : 'checked'}> Final Goods se ghatao (sirf jo Models list mein hain)</label>
-      <label>Note<input name="note" maxlength="200" value="${esc(s?.note || '')}" placeholder="Gaadi no., challan no., kuch bhi"></label>`,
+      <label class="tick" ${src ? 'hidden' : ''}><input type="checkbox" name="cut" ${src ? '' : s ? (s.cutStock ? 'checked' : '') : 'checked'}> Final Goods se ghatao (sirf jo Models list mein hain)</label>${src ? '<p class="small muted">🚚 Ye maal nikal chuka hai, Final Goods se dobara nahi ghatega.</p>' : ''}
+      <label>Note<input name="note" maxlength="200" value="${esc(v?.note || '')}" placeholder="Gaadi no., challan no., kuch bhi"></label>`,
     onSubmit: async f => {
       const pname = val(f, 'party').trim().slice(0, 80), date = val(f, 'date');
       if (!pname) return 'Party ka naam daalo.'; if (!date) return 'Date daalo.';
@@ -164,7 +181,7 @@ SL.saleModal = id => {
         lines.push(m ? {modelId: m.id, name: m.name, qty: q, rate} : {modelId: null, name: nm, qty: q, rate});
       }
       if (!lines.length) return 'Kam se kam ek product daalo.';
-      const cut = f.elements.cut.checked, paid = r2(num(val(f, 'paid'))), total = saleTotal({lines});
+      const cut = !src && f.elements.cut.checked, paid = r2(num(val(f, 'paid'))), total = saleTotal({lines});
       // stock ka hisaab: naya − purana (edit pe sirf farak lagta hai)
       const delta = {}; const add = (ls, sign) => (ls || []).forEach(l => { if (l.modelId) delta[l.modelId] = (delta[l.modelId] || 0) + sign * num(l.qty); });
       if (cut) add(lines, 1); if (s?.cutStock) add(s.lines, -1);
@@ -174,7 +191,8 @@ SL.saleModal = id => {
       if (!p) { const ref = F.doc(F.collection(db, 'sale_parties')); p = {id: ref.id, name: pname}; b.set(ref, {name: pname, phone: '', city: '', opening: 0, deleted: false, at: F.serverTimestamp()}); }
       const ref = s ? F.doc(db, 'sales', s.id) : F.doc(F.collection(db, 'sales'));
       const no = s?.no || (Math.max(0, num(st.seq), ...st.sales.map(x => num(x.no))) + 1);
-      const data = {no, date, partyId: p.id, party: p.name, lines, total, cutStock: cut, note: val(f, 'note').trim().slice(0, 200), deleted: false};
+      const data = {no, date, partyId: p.id, party: p.name, lines, total, cutStock: cut, note: val(f, 'note').trim().slice(0, 200), deleted: false, ...(src ? {src} : {})};
+      if (from) b.update(srcRef(src), srcFlag(src, true));
       if (s) b.update(ref, data); else b.set(ref, {...data, at: F.serverTimestamp()});
       for (const mid in delta) if (delta[mid]) {
         const m = model(mid); b.update(F.doc(db, 'models', mid), {stock: F.increment(-delta[mid])});
@@ -189,8 +207,9 @@ SL.saleModal = id => {
 };
 SL.delSale = id => {
   const s = st.sales.find(x => x.id === id);
-  confirmType(`Bill #${s.no} delete?`, `<p>${esc(s.party)} · ${rs(s.total)} · ${esc(s.date)}</p>${s.cutStock ? '<p class="small">Jo pieces ready stock se ghate the, wo <b>wapas jud jayenge</b>.</p>' : ''}<p class="small muted">Is bill pe mila paisa bhi hat jayega. Recently deleted mein jayega.</p>`, 'Delete', async () => {
+  confirmType(`Bill #${s.no} delete?`, `<p>${esc(s.party)} · ${rs(s.total)} · ${esc(s.date)}</p>${s.src ? '<p class="small">Maal ka OUT / dispatch rahega, ye wapas <b>"bill baaki"</b> mein aa jayega.</p>' : ''}${s.cutStock ? '<p class="small">Jo pieces ready stock se ghate the, wo <b>wapas jud jayenge</b>.</p>' : ''}<p class="small muted">Is bill pe mila paisa bhi hat jayega. Recently deleted mein jayega.</p>`, 'Delete', async () => {
     const b = F.writeBatch(db);
+    if (s.src && await F.getDoc(srcRef(s.src)).then(d => d.exists()).catch(() => false)) b.update(srcRef(s.src), srcFlag(s.src, false));
     b.update(F.doc(db, 'sales', id), {deleted: true, deletedAt: F.serverTimestamp()});
     st.pays.filter(x => x.saleId === id).forEach(x => b.update(F.doc(db, 'sale_payments', x.id), {deleted: true, deletedAt: F.serverTimestamp()}));
     if (s.cutStock) (s.lines || []).filter(l => l.modelId && model(l.modelId)).forEach(l => {

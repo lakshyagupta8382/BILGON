@@ -12,7 +12,12 @@ import { SECTION as TRASH } from './trash.js';
 import { startI18n } from './i18n.js';
 startI18n();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {   // naya update aate hi app khud refresh (form khula ho toh band hone ke baad)
+  const had = navigator.serviceWorker.controller; let due = false;
+  navigator.serviceWorker.register('./sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
+  const go = () => { if (document.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) setTimeout(go, 3000); else location.reload(); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !due) { due = true; go(); } });
+}
 const SECTIONS = [HOME, ATT, PROD, INV, SALES, SUP, TRASH];
 const ROLE_NAME = {store: 'Store head', owner: 'Owner', head: 'Head', supplier: 'Supplier', thekedar: 'Thekedar'};
 

@@ -47,8 +47,8 @@ async function scan(ym){
     info: `${cnt(thD, 'th_work')} entry · ${cnt(thD, 'th_payments')} payment · ${cnt(thD, 'th_jobs')} poora kaam`, warn: noRate ? `${fmt(noRate)} pieces ka rate nahi laga, wo entries nahi hatengi. Pehle 🛠 Products mein rate daalo.` : ''};
 
   // stock history
-  P.stock = {icon: '📦', label: 'Stock ki purani history (IN / OUT / Kharab / Produce)', docs: tx.map(x => D('inv_txns', x)), info: `${fmt(tx.length)} entry`, note: 'Abhi ka stock aur ready pieces bilkul nahi badlenge, sirf purana record hatega.'};
-  P.order = {icon: '🚚', label: 'Customer orders jo dispatch ho gaye', docs: ords.filter(o => o.status === 'Dispatched').map(x => D('inv_orders', x)), note: 'Pending orders nahi hatenge.'};
+  P.stock = {icon: '📦', label: 'Stock ki purani history (IN / OUT / Kharab / Produce)', docs: tx.filter(x => !x.needBill).map(x => D('inv_txns', x)), info: `${fmt(tx.length)} entry`, note: 'Abhi ka stock aur ready pieces bilkul nahi badlenge, sirf purana record hatega.'};
+  P.order = {icon: '🚚', label: 'Customer orders jo dispatch ho gaye', docs: ords.filter(o => o.status === 'Dispatched' && o.billed !== false).map(x => D('inv_orders', x)), note: 'Pending orders aur jinka bill baaki hai, wo nahi hatenge.'};
   P.order.info = `${fmt(P.order.docs.length)} order`;
 
   const po2 = pord.filter(o => !alive(o) || o.status !== 'Open' || num(o.done) >= num(o.qty)), pl2 = plog.filter(l => !alive(l) || l.stocked), nj = plog.length - pl2.length;

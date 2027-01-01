@@ -38,14 +38,14 @@ export function makeProd(x){
     mL.forEach(l => { const k = nm(l); byM[k] = (byM[k] || 0) + num(l.qty); });
     const recent = st.logs.filter(l => l.date >= shift(-7)), pend = mgr() ? st.logs.filter(l => !l.stocked && (l.modelId || boss())) : [];
     const card = o => { const d = num(o.done), left = Math.max(0, num(o.qty) - d), late = isOpen(o) && o.dueDate && o.dueDate < today();
-      return `<div class="pdo"><div class="t"><b>${esc(nm(o))}</b><span class="small muted">#${esc(o.no)}</span></div>
+      return `<div class="pdo"><div class="t"><b>${esc(nm(o))}</b><span class="small muted">#${esc(o.no)}</span></div>${o.party ? `<div class="small">🤝 <b>${esc(o.party)}</b> ke liye</div>` : ''}
         <div class="small">${o.dueDate ? `Kab tak: <b>${esc(o.dueDate)}</b> ${late ? '<span class="pdp r">Late</span>' : ''}` : ''} ${!isOpen(o) ? `<span class="pdp g">${d >= num(o.qty) ? '✓ Poora bana' : 'Band kiya'}</span>` : ''}</div>
         <div class="pdb"><i style="width:${Math.min(100, Math.round(d / (num(o.qty) || 1) * 100))}%"></i></div>
         <div class="t small"><span>Bane <b>${fmt(d)}</b> / ${fmt(o.qty)}</span>${isOpen(o) ? `<b>${fmt(left)} baaki</b>` : ''}</div>${o.note ? `<div class="small muted">📝 ${esc(o.note)}</div>` : ''}
         <div class="pda">${isOpen(o) && canLog() ? `<button class="primary" onclick="PD.log('${o.id}')">✍ Kitne bane, likho</button>` : ''}${boss() ? (o.status === 'Open' ? `<button class="sm" onclick="PD.orderModal('${o.id}')">Edit</button>${isOpen(o) ? `<button class="sm" onclick="PD.status('${o.id}','Done')">Band karo</button>` : ''}` : `<button class="sm" onclick="PD.status('${o.id}','Open')">Dobara kholo</button>`) + `<button class="sm danger" onclick="PD.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`; };
     const entry = l => { const o = l.orderId && order(l.orderId);
       return `<div class="pdo"><div class="t"><b>${esc(nm(l))}</b><b>${fmt(l.qty)} pcs</b></div>
-        <div class="small muted">${esc(day(l.date))} · ${l.orderId ? 'Order #' + esc(o ? o.no : '—') : 'Khud likha'} · ${l.by === 'head' ? 'Head' : 'Owner'}${l.note ? ' · 📝 ' + esc(l.note) : ''}</div>
+        <div class="small muted">${esc(day(l.date))} · ${l.orderId ? 'Order #' + esc(o ? o.no : '—') + (o?.party ? ' · 🤝 ' + esc(o.party) : '') : 'Khud likha'} · ${l.by === 'head' ? 'Head' : 'Owner'}${l.note ? ' · 📝 ' + esc(l.note) : ''}</div>
         <div class="pda">${l.stocked ? '<span class="pdp g">✓ Final Goods mein</span>' : `${mgr() && (l.modelId || boss()) && x.join ? `<button class="sm okb" onclick="PD.join('${l.id}')">✅ Final Goods mein daalo</button>` : `<span class="pdp y">${l.modelId ? 'Final Goods mein jaana baaki' : 'Models list mein nahi'}</span>`}${mine(l) ? `<button class="sm" onclick="PD.edit('${l.id}')">Edit</button><button class="sm danger" onclick="PD.del('${l.id}')">Delete</button>` : ''}`}</div></div>`; };
     $('#view').innerHTML = `
     <div class="bar"><h2>🏭 Production</h2>${boss() ? '<button class="primary" onclick="PD.orderModal()">+ Order do</button>' : ''}</div>
@@ -60,8 +60,18 @@ export function makeProd(x){
 
   /* ---- product chunna: Models list se, ya naam likh ke ---- */
   const pick = o => { const a = st.models.filter(m => m.active !== false || m.id === o?.modelId), typed = o && !o.modelId;
-    return `<label>Kya<select name="m" onchange="this.form.elements.nm.closest('label').hidden=this.value!=='~'"><option value="">— Chuno —</option>${a.map(m => `<option value="${esc(m.id)}" ${o?.modelId === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="~" ${typed ? 'selected' : ''}>Aur kuch (naam likho)</option></select></label>
+    return `<label>Kaunsa product<select name="m" onchange="this.form.elements.nm.closest('label').hidden=this.value!=='~'"><option value="">— Chuno —</option>${a.map(m => `<option value="${esc(m.id)}" ${o?.modelId === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="~" ${typed ? 'selected' : ''}>Aur kuch (naam likho)</option></select></label>
       <label ${typed ? '' : 'hidden'}>Naam<input name="nm" maxlength="80" value="${esc(typed ? o.name : '')}"></label>`; };
+  /* ---- kis party ke liye: purani parties ki list (bill aur order wale naam), ya naya naam ---- */
+  const low = s => String(s || '').trim().toLowerCase(); let known = null, names = [];
+  const pOpts = cur => `<option value="">Stock ke liye (koi party nahi)</option>${[...new Set([...(cur && cur !== '~' ? [cur] : []), ...names])].map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="~" ${cur === '~' ? 'selected' : ''}>➕ Nayi party (naam likho)</option>`;
+  const partyPick = o => `<label>Kis party ke liye<select name="pt" id="pdPt" onchange="const n=this.form.elements.ptn;n.closest('label').hidden=this.value!=='~';if(this.value==='~')n.focus()">${pOpts(o?.party || '')}</select></label><label hidden>Nayi party ka naam<input name="ptn" maxlength="80" autocomplete="off"></label>`;
+  const loadParties = async () => {
+    const get = c => F.getDocs(F.collection(db, c)).then(s => docs(s).filter(alive)).catch(() => null), [P, C] = await Promise.all([get('sale_parties'), get('inv_orders')]), seen = {};
+    known = P && P.map(p => p.name); [...(known || []), ...(C || []).map(c => c.customer), ...st.orders.map(o => o.party)].forEach(n => { n = String(n || '').trim(); if (n && !seen[low(n)]) seen[low(n)] = n; });
+    names = Object.values(seen).sort((a, b) => a.localeCompare(b, 'en', {numeric: true})); const el = document.getElementById('pdPt'); if (el) el.innerHTML = pOpts(el.value);
+  };
+  const partyIn = f => { const v = val(f, 'pt'); if (v !== '~') return v; const n = val(f, 'ptn').trim().slice(0, 80); return n ? names.find(k => low(k) === low(n)) || n : null; };
   const picked = f => { const v = val(f, 'm'); if (!v) return 'Kya bana, chuno.'; if (v !== '~') return {modelId: v, name: st.models.find(m => m.id === v).name.slice(0, 80)}; const n = val(f, 'nm').trim().slice(0, 80); return n ? {modelId: '', name: n} : 'Naam likho.'; };
   const qtyIn = f => { const q = Number(val(f, 'qty')); return Number.isInteger(q) && q > 0 && q <= 1000000 ? q : 0; };
 
@@ -70,13 +80,15 @@ export function makeProd(x){
   D.orderModal = id => {
     const o = id ? order(id) : null;
     openModal({title: o ? 'Order #' + o.no : '📋 Head ko order do', ok: o ? 'Save' : 'Bhejo',
-      body: `${o && num(o.done) ? `<p style="margin-top:0"><b>${esc(nm(o))}</b> · ${fmt(o.done)} ban chuke</p>` : pick(o)}<div class="two"><label>Kitne pieces<input name="qty" type="number" min="1" step="1" inputmode="numeric" required value="${o ? num(o.qty) : ''}"></label><label>Kab tak<input name="due" type="date" value="${esc(o?.dueDate || '')}"></label></div><label>Note<input name="note" maxlength="200" value="${esc(o?.note || '')}" placeholder="optional"></label>`,
+      body: `${o && num(o.done) ? `<p style="margin-top:0"><b>${esc(nm(o))}</b> · ${fmt(o.done)} ban chuke</p>` : pick(o)}${partyPick(o)}<div class="two"><label>Kitne pieces<input name="qty" type="number" min="1" step="1" inputmode="numeric" required value="${o ? num(o.qty) : ''}"></label><label>Kab tak<input name="due" type="date" value="${esc(o?.dueDate || '')}"></label></div><label>Note<input name="note" maxlength="200" value="${esc(o?.note || '')}" placeholder="optional"></label>`,
       onSubmit: async f => {
-        const p = o && num(o.done) ? {modelId: o.modelId, name: o.name} : picked(f); if (typeof p === 'string') return p; const q = qtyIn(f); if (!q) return 'Kitne pieces, likho.';
-        const d = {...p, qty: q, dueDate: val(f, 'due'), note: val(f, 'note').trim().slice(0, 200)};
+        const p = o && num(o.done) ? {modelId: o.modelId, name: o.name} : picked(f); if (typeof p === 'string') return p; const party = partyIn(f); if (party === null) return 'Nayi party ka naam likho.'; const q = qtyIn(f); if (!q) return 'Kitne pieces, likho.';
+        const d = {...p, party, qty: q, dueDate: val(f, 'due'), note: val(f, 'note').trim().slice(0, 200)};
         if (o) await F.updateDoc(F.doc(db, 'prod_orders', o.id), d); else await F.setDoc(F.doc(F.collection(db, 'prod_orders')), {...d, no: nextNo(), done: 0, status: 'Open', date: today(), deleted: false, at: F.serverTimestamp()});
+        if (party && known && !known.some(k => low(k) === low(party))) await F.setDoc(F.doc(F.collection(db, 'sale_parties')), {name: party, phone: '', city: '', opening: 0, deleted: false, at: F.serverTimestamp()});   // nayi party Sales mein bhi
         toast(o ? '✓ Saved' : '✓ Head ki screen pe aa gaya');
       }});
+    loadParties();
   };
   D.status = async (id, status) => { try { await F.updateDoc(F.doc(db, 'prod_orders', id), {status}); } catch (e) { toast(e.message, true); } };
   D.delOrder = id => openModal({title: 'Order delete?', ok: 'Delete', danger: true, body: `<p>Order #${esc(order(id).no)} · ${esc(nm(order(id)))}. Iski likhi hui production rahegi. Recently deleted se wapas aa sakta hai.</p>`,
@@ -87,7 +99,7 @@ export function makeProd(x){
   D.log = oid => {
     const o = oid ? order(oid) : null, left = o ? num(o.qty) - num(o.done) : 0;
     openModal({title: o ? '✍ ' + nm(o) : '✍ Production likho',
-      body: `${o ? `<p style="margin-top:0">Order #${esc(o.no)} · <b>${fmt(left)}</b> baaki</p>` : pick(null)}<div class="two"><label>Kitne bane<input name="qty" type="number" min="1" step="1" inputmode="numeric" required></label><label>Kis din<input name="date" type="date" value="${today()}" ${minDate() ? `min="${minDate()}"` : ''} max="${today()}" required></label></div><label>Note<input name="note" maxlength="200" placeholder="optional"></label>`,
+      body: `${o ? `<p style="margin-top:0">Order #${esc(o.no)}${o.party ? ' · 🤝 ' + esc(o.party) : ''} · <b>${fmt(left)}</b> baaki</p>` : pick(null)}<div class="two"><label>Kitne bane<input name="qty" type="number" min="1" step="1" inputmode="numeric" required></label><label>Kis din<input name="date" type="date" value="${today()}" ${minDate() ? `min="${minDate()}"` : ''} max="${today()}" required></label></div><label>Note<input name="note" maxlength="200" placeholder="optional"></label>`,
       onSubmit: async f => {
         const p = o ? {modelId: o.modelId || '', name: o.name} : picked(f); if (typeof p === 'string') return p; const q = qtyIn(f); if (!q) return 'Kitne bane, likho.';
         const date = val(f, 'date'); if (!date || date > today() || date < minDate()) return boss() ? 'Date sahi karo.' : 'Sirf aaj ya kal ki date chalegi.';

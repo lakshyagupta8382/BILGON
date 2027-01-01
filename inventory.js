@@ -480,14 +480,17 @@ I.sell = id => {
   const m = model(id);
   openModal({title: '− Ready stock OUT — ' + m.name,
     body: `<p class="muted" style="margin-top:0">Ready: <b>${fmt(m.stock)}</b> pcs. (Order dispatch ke liye Orders tab use karo.)</p>
-      <div class="two"><label>Pieces<input name="qty" type="number" step="1" min="1" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}"></label></div><label>Note (party / sample / replacement)<input name="note"></label>`,
+      <label>Kahan gaya<select name="why" onchange="const s=this.value==='sale';document.querySelector('#sellPk').hidden=!s;document.querySelector('#pkIn').required=s"><option value="sale">Party / dealer ko becha</option><option value="aur">Sample / replacement / aur kuch</option></select></label><div id="sellPk">${partyField('party')}</div>
+      <div class="two"><label>Pieces<input name="qty" type="number" step="1" min="1" required></label><label>Date<input name="date" type="date" value="${today()}" max="${today()}"></label></div><label>Note<input name="note" placeholder="Gaadi no., kuch bhi"></label>`,
     onSubmit: async f => {
       const q = Math.floor(num(val(f, 'qty'))); if (q <= 0) return 'Quantity daalo.'; if (q > m.stock) return `Ready sirf ${fmt(m.stock)} hain.`;
-      const b = F.writeBatch(db);
+      const sale = val(f, 'why') === 'sale', party = val(f, 'party').trim().slice(0, 80), note = val(f, 'note').trim().slice(0, 120); if (sale && !party) return 'Party ka naam chuno ya likho.';
+      const b = F.writeBatch(db), ref = F.doc(F.collection(db, 'inv_txns'));
       b.update(F.doc(db, 'models', id), {stock: F.increment(-q)});
-      addTxn(b, {modelId: id, name: m.name, unit: 'pcs', qty: -q, type: 'SOLD', date: val(f, 'date'), note: val(f, 'note').trim().slice(0, 120)});
-      await b.commit(); toast('✓ OUT ho gaya');
+      b.set(ref, {modelId: id, name: m.name, unit: 'pcs', qty: -q, type: 'SOLD', date: val(f, 'date'), note: sale ? party + (note ? ' — ' + note : '') : note, ...(sale ? {party, needBill: true} : {}), by: S.role, at: F.serverTimestamp(), deleted: false});
+      await b.commit(); toast(sale ? '✓ OUT ho gaya · Sales mein aa gaya' : '✓ OUT ho gaya'); if (sale && isOwner()) setTimeout(() => SL.billFor('t', ref.id), 60);
     }});
+  partyNames([]); loadParties();
 };
 /* Ready pieces ki ginti: pehle se bana hua maal daalo ya galat number theek karo. Raw material nahi katta. */
 I.readyModal = id => {
@@ -549,7 +552,7 @@ function renderOrders(){
   const a = analyze(), done = st.orders.filter(o => o.status !== 'Pending').sort((x, y) => (y.dispatchDate || '').localeCompare(x.dispatchDate || '')).slice(0, 30);
   const need = Object.keys(a.totalNeed).map(id => { const it = item(id), n = r6(a.totalNeed[id]), h = it ? it.stock : 0; return {it, n, h, short: r6(n - h)}; }).sort((x, y) => y.short - x.short);
   const card = o => `<div class="ei"><div class="l1"><b>${esc(o.customer)}</b><span class="small muted">Due: ${esc(o.dueDate || '—')}</span></div>
-    <div class="l2"><span>${linesTxt(o)}</span></div>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ''}<div style="margin-top:4px">${statusHtml(o, a)}</div>
+    <div class="l2"><span>${linesTxt(o)}</span><span>${o.status !== 'Pending' && isOwner() ? (o.billed ? '<span class="pill p-ok">🧾 Bill ho gaya</span>' : `<button class="sm okb" onclick="SL.billFor('o','${o.id}')">🧾 Bill banao</button>`) : ''}</span></div>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ''}<div style="margin-top:4px">${statusHtml(o, a)}</div>
     <div class="acts">${o.status === 'Pending' ? `<button class="sm okb" onclick="I.dispatch('${o.id}')">🚚 Dispatch</button>${isOwner() ? `<button class="sm" onclick="I.orderModal('${o.id}')">Edit</button>${o.sentProd ? '<span class="pill p-info">🏭 Head ko bheja</span>' : `<button class="sm" onclick="I.sendProd('${o.id}')">🏭 Head ko bhejo</button>`}` : ''}` : ''}${isOwner() ? `<button class="sm del" onclick="I.delOrder('${o.id}')">Delete</button>` : ''}</div></div>`;
   $('#view').innerHTML = `
   <div class="bar"><h2>Orders</h2>${isOwner() ? '<button class="primary" onclick="I.orderModal()">+ Naya order</button>' : ''}</div>
@@ -564,6 +567,12 @@ function lineRow(mid = '', q = ''){
     <input class="lq" type="number" step="1" min="1" placeholder="qty" value="${q}"><button type="button" class="x" onclick="this.parentElement.remove()">✕</button></div>`;
 }
 I.addLine = () => $('#lnRows').insertAdjacentHTML('beforeend', lineRow());
+/* purani parties ke naam list mein bharo (parties sirf owner padh sakta hai, store head ko orders wale naam) */
+async function loadParties(){
+  const get = c => F.getDocs(F.collection(db, c)).then(s => docs(s).filter(alive)).catch(() => []);
+  const [ords, P] = await Promise.all([get('inv_orders'), isOwner() ? get('sale_parties') : []]);
+  partyNames([...P.map(p => p.name), ...ords.map(o => o.customer)]); if ($('#pkList')?.hidden === false) PK.show($('#pkIn').value);
+}
 I.orderModal = id => {
   const o = id ? st.orders.find(x => x.id === id) : null;
   if (!st.models.length) { toast('Pehle Models tab mein stabilizer model add karo.', true); return; }
@@ -591,24 +600,24 @@ I.dispatch = id => {
   const short = o.lines.filter(l => (model(l.modelId)?.stock || 0) < l.qty);
   if (short.length) { toast('Ready stock kam hai: ' + short.map(l => `${model(l.modelId)?.name} (chahiye ${l.qty}, ready ${fmt(model(l.modelId)?.stock || 0)})`).join(', ') + '. Pehle Produce karo.', true); return; }
   openModal({title: '🚚 Dispatch — ' + o.customer, ok: 'Dispatch',
-    body: `<p>${linesTxt(o)}</p><p class="small muted">Ye pieces Final Goods se minus honge.</p><label>Dispatch date<input name="date" type="date" value="${today()}" required></label>`,
+    body: `<p>${linesTxt(o)}</p><p class="small muted">Ye pieces Final Goods se minus honge aur Sales mein aa jayenge.</p><label>Dispatch date<input name="date" type="date" value="${today()}" required></label>`,
     onSubmit: async f => {
       const date = val(f, 'date'), b = F.writeBatch(db);
       o.lines.forEach(l => { const m = model(l.modelId); b.update(F.doc(db, 'models', m.id), {stock: F.increment(-l.qty)});
         addTxn(b, {modelId: m.id, name: m.name, unit: 'pcs', qty: -l.qty, type: 'DISPATCH', date, note: 'Order — ' + o.customer}); });
-      b.update(F.doc(db, 'inv_orders', id), {status: 'Dispatched', dispatchDate: date});
-      await b.commit(); toast('✓ Dispatch ho gaya');
+      b.update(F.doc(db, 'inv_orders', id), {status: 'Dispatched', dispatchDate: date, billed: false});
+      await b.commit(); toast('✓ Dispatch ho gaya · Sales mein aa gaya'); if (isOwner()) setTimeout(() => SL.billFor('o', id), 60);
     }});
 };
 I.sendProd = id => {   // customer order → head ki Production screen
   const o = st.orders.find(x => x.id === id);
   openModal({title: '🏭 Head ko banane bhejo', ok: 'Bhejo',
-    body: `<p class="small muted" style="margin-top:0">Kitne naye banane hain, dekh lo. Ready pieces ghata ke bhara hai. 0 likhoge toh wo model nahi jayega. Head ko party ka naam nahi dikhega.</p>${o.lines.map((l, i) => { const m = model(l.modelId); return `<div class="rdy"><div><b>${esc(m?.name || '?')}</b><div class="small muted">Order: ${fmt(l.qty)} · Ready: ${fmt(m?.stock || 0)}</div></div><input name="q${i}" type="number" min="0" step="1" inputmode="numeric" value="${Math.max(0, num(l.qty) - Math.max(0, m?.stock || 0))}"></div>`; }).join('')}
+    body: `<p class="small muted" style="margin-top:0">Kitne naye banane hain, dekh lo. Ready pieces ghata ke bhara hai. 0 likhoge toh wo model nahi jayega. Head ko party ka naam bhi dikhega.</p>${o.lines.map((l, i) => { const m = model(l.modelId); return `<div class="rdy"><div><b>${esc(m?.name || '?')}</b><div class="small muted">Order: ${fmt(l.qty)} · Ready: ${fmt(m?.stock || 0)}</div></div><input name="q${i}" type="number" min="0" step="1" inputmode="numeric" value="${Math.max(0, num(l.qty) - Math.max(0, m?.stock || 0))}"></div>`; }).join('')}
       <label style="margin-top:10px">Kab tak<input name="due" type="date" value="${esc(o.dueDate || '')}"></label>`,
     onSubmit: async f => {
       const L = o.lines.map((l, i) => ({m: model(l.modelId), q: Math.floor(num(val(f, 'q' + i)))})).filter(l => l.m && l.q > 0); if (!L.length) return 'Kam se kam ek model mein pieces likho.';
       let no = Math.max(0, ...docs(await F.getDocs(F.collection(db, 'prod_orders'))).map(x => num(x.no)));
-      const b = F.writeBatch(db); L.forEach(l => b.set(F.doc(F.collection(db, 'prod_orders')), {modelId: l.m.id, name: l.m.name.slice(0, 80), qty: l.q, dueDate: val(f, 'due'), note: '', no: ++no, done: 0, status: 'Open', date: today(), deleted: false, at: F.serverTimestamp()}));
+      const b = F.writeBatch(db); L.forEach(l => b.set(F.doc(F.collection(db, 'prod_orders')), {modelId: l.m.id, name: l.m.name.slice(0, 80), party: o.customer, qty: l.q, dueDate: val(f, 'due'), note: '', no: ++no, done: 0, status: 'Open', date: today(), deleted: false, at: F.serverTimestamp()}));
       b.update(F.doc(db, 'inv_orders', id), {sentProd: true}); await b.commit(); toast('✓ Head ki screen pe aa gaya');
     }});
 };

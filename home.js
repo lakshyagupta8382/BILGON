@@ -11,7 +11,8 @@ async function load(){
     const [items, models, jobs, theks] = await Promise.all([get('inv_items'), get('models'), get('th_jobs'), get('thekedars')]);
     const [orders, entries, pos, sups, spPays] = own ? await Promise.all([get('inv_orders'), get('sp_entries'), get('sp_pos'), get('suppliers'), get('sp_payments')]) : [[], [], [], [], []];
     const made = own ? await F.getDocs(F.query(F.collection(db, 'prod_log'), F.where('stocked', '==', false))).then(s => docs(s).filter(x => alive(x) && (x.modelId || isOwner()))).catch(() => []) : [];
-    render({made, items, models, jobs, theks, orders, entries, pos, sups, spPays});
+    const outs = isOwner() ? await F.getDocs(F.query(F.collection(db, 'inv_txns'), F.where('needBill', '==', true))).then(s => docs(s).filter(alive)).catch(() => []) : [];
+    render({outs, made, items, models, jobs, theks, orders, entries, pos, sups, spPays});
   } catch (e) { fail(e); }
 }
 function render(d){
@@ -45,6 +46,8 @@ function render(d){
     const lateP = d.pos.filter(p => p.status === 'Open' && p.expected && p.expected < T);
     if (lateP.length) add('r', '⏰', `${lateP.length} PO late (supplier ne nahi bheja)`, lateP.slice(0, 3).map(p => `PO #${p.no} ${sname(p.supplierId)}`).join(', '), 'sup:po');
     // customer orders
+    const nb = boss ? [...d.orders.filter(o => o.status === 'Dispatched' && !o.billed).map(o => o.customer), ...d.outs.map(t => t.party)] : [];
+    if (nb.length) add('y', '🧾', `${nb.length} maal gaya, bill baaki`, nb.slice(0, 3).join(', '), 'sales:list');
     const po = d.orders.filter(o => o.status === 'Pending');
     const oLate = po.filter(o => o.dueDate && o.dueDate < T), oSoon = po.filter(o => o.dueDate && o.dueDate >= T && o.dueDate <= addDays(T, 3));
     if (oLate.length) add('r', '📦', `${oLate.length} customer order late`, oLate.slice(0, 3).map(o => o.customer).join(', '), 'inv:orders');
